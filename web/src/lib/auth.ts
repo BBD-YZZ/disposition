@@ -17,10 +17,10 @@ export const auth = {
     return hasSessionCookie();
   },
 
-  // 展示用的当前用户。用户名由后端固定，不再从 JWT payload 里解析（token 已不可读）。
+  // 展示用的当前用户。用户名由后端保存（可在账号菜单里修改），默认 disposition。
   getCurrentUser(): CurrentUser | null {
     if (!this.isLoggedIn()) return null;
-    return { id: "1", name: "Disposition", username: "disposition", email: "", avatar: "", role: "operator" };
+    return { id: "1", name: "disposition", username: "disposition", email: "", avatar: "", role: "operator" };
   },
 
   // 退出登录：HttpOnly cookie 只能由后端清除，因此必须调用登出接口。

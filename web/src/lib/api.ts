@@ -30,10 +30,10 @@ import type {
   CoverageGraphData,
   CyberspaceAssetObservation,
   CyberspaceAssetPreview,
+  CyberspaceDiscoveryRun,
   CyberspaceProductFingerprintMode,
   CyberspaceSearchConfig,
   CyberspaceSearchProvider,
-	CyberspaceDiscoveryRun,
   CyberspaceTaskCandidatePage,
   CyberspaceTaskEvidence,
   CyberspaceTaskReview,
@@ -123,7 +123,9 @@ import { clearSessionCookie } from "./auth-cookie";
 function handleUnauthorized(): void {
   if (typeof window === "undefined") return;
   clearSessionCookie();
-  void fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+  void fetch("/api/auth/logout", { method: "POST" }).catch(() => {
+    /* 登出失败也要跳转登录页：cookie 会随会话过期 */
+  });
   window.location.href = "/login";
 }
 
@@ -298,6 +300,10 @@ export const api = {
       old_password: oldPassword,
       new_password: newPassword,
     }),
+  // 当前登录身份（用户名可自定义，默认 disposition）。
+  me: () => get<{ username: string; initialized: boolean }>("/auth/me"),
+  changeUsername: (password: string, username: string) =>
+    post<{ ok: boolean; username: string }>("/auth/change-username", { password, username }),
 
   // ---- tasks ----
   tasks: () =>
@@ -637,7 +643,9 @@ export const api = {
     taskId: string,
     reviews: Array<{ candidate_id: string; decision: "confirmed" | "follow_up"; reason: string }>,
   ) =>
-    post<{ reviewed: number }>(`/tasks/${encodeURIComponent(taskId)}/cyberspace-candidates/result-reviews`, { reviews }),
+    post<{ reviewed: number }>(`/tasks/${encodeURIComponent(taskId)}/cyberspace-candidates/result-reviews`, {
+      reviews,
+    }),
   saveTaskCyberspaceEvidence: (taskId: string, receipt: string) =>
     post<CyberspaceTaskEvidence>(`/tasks/${encodeURIComponent(taskId)}/cyberspace-evidence`, { receipt }),
   reviewTaskCyberspaceEvidence: (taskId: string, evidenceIds: string[], previousId?: string) =>

@@ -10,43 +10,74 @@ import {
   BugIcon,
   ClockIcon,
   NetworkIcon,
+  RadioIcon,
   ShieldCheckIcon,
   TargetIcon,
+  TerminalIcon,
   ZapIcon,
 } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Tooltip as RechartsTooltip, XAxis, YAxis } from "recharts";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  PolarAngleAxis,
+  PolarGrid,
+  Radar,
+  RadarChart,
+  XAxis,
+  YAxis,
+} from "recharts";
 
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardTitle } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
 import { api } from "@/lib/api";
 import type {
   Activity,
   Agent,
+  CommandRecord,
   ConvTokenSummary,
   Finding,
   InterceptPending,
   LLMProfile,
+  LLMRecordItem,
   MCPServer,
   Settings,
   SkillItem,
   Stats,
   Task,
-  TokenTotal,
   Tool,
+  ToolStat,
   TrafficExchange,
   UsageStats,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-// ── chart constants ───────────────────────────────────────────────────────────
+// ── chart config ─────────────────────────────────────────────────────────────
 
-const dailyTrendConfig = {
-  input: { label: "输入", color: "hsl(217 91% 60%)" },
-  output: { label: "输出", color: "hsl(263 70% 60%)" },
-  cacheRead: { label: "缓存读", color: "hsl(160 60% 45%)" },
+const tokenTrendConfig = {
+  input: { label: "输入", color: "var(--chart-1)" },
+  output: { label: "输出", color: "var(--chart-2)" },
+  cacheRead: { label: "缓存命中", color: "var(--chart-3)" },
+} satisfies ChartConfig;
+
+const severityConfig = {
+  value: { label: "数量", color: "var(--chart-5)" },
+} satisfies ChartConfig;
+
+const trafficConfig = {
+  n: { label: "请求数", color: "var(--chart-1)" },
+} satisfies ChartConfig;
+
+const toolConfig = {
+  total: { label: "调用次数", color: "var(--chart-2)" },
 } satisfies ChartConfig;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -78,51 +109,93 @@ const ASSET_TYPE_LABELS: Record<string, string> = {
   endpoint: "端点",
 };
 
-const ASSET_COLORS: Record<string, string> = {
-  root_domain: "bg-blue-500",
-  ip: "bg-indigo-400",
-  subdomain: "bg-violet-500",
-  app: "bg-orange-400",
-  service: "bg-cyan-500",
-  endpoint: "bg-emerald-500",
+const TASK_STATUS_LABELS: Record<string, string> = {
+  created: "待启动",
+  running: "执行中",
+  paused: "已暂停",
+  done: "已完成",
+  failed: "失败",
+  stopped: "已停止",
 };
 
-function statusColor(code: number): string {
-  if (code < 300) return "text-emerald-500";
-  if (code < 400) return "text-blue-400";
-  if (code < 500) return "text-amber-400";
-  return "text-red-400";
-}
+const SLICE_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 
-function statusBg(code: number): string {
-  if (code < 300) return "bg-emerald-500";
-  if (code < 400) return "bg-blue-400";
-  if (code < 500) return "bg-amber-400";
-  return "bg-red-400";
+function codeFill(code: number): string {
+  if (code < 300) return "var(--chart-3)";
+  if (code < 400) return "var(--chart-1)";
+  if (code < 500) return "var(--chart-4)";
+  return "var(--chart-5)";
 }
 
 // ── sub-components ────────────────────────────────────────────────────────────
 
 function LiveDot({ className }: { className?: string }) {
-  return <span className={cn("inline-block size-1.5 shrink-0 animate-pulse rounded-full bg-blue-400", className)} />;
+  return <span className={cn("inline-block size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400", className)} />;
 }
 
-function SectionTitle({
+function KpiTile({
   icon: Icon,
-  children,
-  sub,
+  label,
+  value,
+  hint,
+  accent,
 }: {
   icon: React.ElementType;
-  children: React.ReactNode;
-  sub?: React.ReactNode;
+  label: string;
+  value: React.ReactNode;
+  hint?: React.ReactNode;
+  accent?: string;
 }) {
   return (
-    <div className="mb-3 flex items-center justify-between">
-      <div className="flex items-center gap-1.5 text-xs font-semibold">
-        <Icon className="size-3.5 text-muted-foreground" />
-        {children}
+    <Card className="gap-0 overflow-hidden py-0">
+      <div className="flex items-start justify-between p-3.5 pb-2">
+        <span className="mono-label text-[9px]">{label}</span>
+        <Icon className={cn("size-3.5 shrink-0", accent ?? "text-muted-foreground")} />
       </div>
-      {sub && <span className="text-[10px] text-muted-foreground">{sub}</span>}
+      <div className="px-3.5">
+        <div className="text-2xl font-semibold tabular-nums leading-none tracking-tight">{value}</div>
+      </div>
+      <div className="mt-2 border-t border-border/50 bg-muted/20 px-3.5 py-1.5 text-[10px] text-muted-foreground">
+        {hint}
+      </div>
+    </Card>
+  );
+}
+
+function PanelHeader({
+  icon: Icon,
+  title,
+  extra,
+}: {
+  icon: React.ElementType;
+  title: string;
+  extra?: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <CardTitle className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide uppercase">
+        <Icon className="size-3.5 text-muted-foreground" />
+        {title}
+      </CardTitle>
+      {extra}
+    </div>
+  );
+}
+
+function LegendDot({ color, label, value }: { color: string; label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-1.5 text-[10px]">
+      <span className="size-2 shrink-0 rounded-[2px]" style={{ background: color }} />
+      <span className="min-w-0 flex-1 truncate text-muted-foreground">{label}</span>
+      <span className="shrink-0 font-mono font-semibold tabular-nums">{value}</span>
+    </div>
+  );
+}
+
+function EmptyHint({ text }: { text: string }) {
+  return (
+    <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border/60 py-8 text-[11px] text-muted-foreground">
+      {text}
     </div>
   );
 }
@@ -130,14 +203,12 @@ function SectionTitle({
 // ── page ─────────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
-  // data state
   const [tasks, setTasks] = React.useState<Task[]>([]);
   const [findings, setFindings] = React.useState<Finding[]>([]);
   const [stats, setStats] = React.useState<Stats | null>(null);
   const [settings, setSettings] = React.useState<Settings | null>(null);
   const [pending, setPending] = React.useState<InterceptPending[]>([]);
   const [activity, setActivity] = React.useState<Activity[]>([]);
-  const [tokens, setTokens] = React.useState<TokenTotal | null>(null);
   const [convTokens, setConvTokens] = React.useState<ConvTokenSummary[]>([]);
   const [usageStats, setUsageStats] = React.useState<UsageStats | null>(null);
   const [assetCounts, setAssetCounts] = React.useState<Record<string, number>>({});
@@ -147,9 +218,14 @@ export default function DashboardPage() {
   const [skills, setSkills] = React.useState<SkillItem[]>([]);
   const [tools, setTools] = React.useState<Tool[]>([]);
   const [llmProfiles, setLLMProfiles] = React.useState<LLMProfile[]>([]);
+  // 工具执行 / LLM 录制 已并入仪表盘，这里取最近记录与调用分布。
+  const [commandStats, setCommandStats] = React.useState<ToolStat[]>([]);
+  const [recentCommands, setRecentCommands] = React.useState<CommandRecord[]>([]);
+  const [commandTotal, setCommandTotal] = React.useState(0);
+  const [llmRecords, setLLMRecords] = React.useState<LLMRecordItem[]>([]);
+  const [llmTotal, setLLMTotal] = React.useState(0);
 
-  // The task list is the most expensive dashboard source. Poll it independently
-  // so a large history cannot hold back every other dashboard panel.
+  // 任务列表是最重的数据源，单独轮询，避免拖慢其它面板。
   React.useEffect(() => {
     let alive = true;
     let loading = false;
@@ -179,7 +255,7 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // The remaining fast sources stay batched so one poll causes a single render.
+  // 其余快数据批量拉取，一次轮询只触发一次渲染。
   React.useEffect(() => {
     let alive = true;
     let loading = false;
@@ -187,13 +263,12 @@ export default function DashboardPage() {
       if (loading) return;
       loading = true;
       try {
-        const [findings, stats, settings, pending, activity, tokens, conversationTokens] = await Promise.all([
+        const [findings, stats, settings, pending, activity, conversationTokens] = await Promise.all([
           api.findings(),
           api.stats(),
           api.settings(),
           api.interceptPending(),
           api.activity(undefined, { limit: 30 }),
-          api.tokenStats(),
           api.conversationTokens(),
         ]);
         if (!alive) return;
@@ -202,10 +277,9 @@ export default function DashboardPage() {
         setSettings(settings);
         setPending(pending);
         setActivity(activity.items);
-        setTokens(tokens.total ?? null);
         setConvTokens(conversationTokens);
       } catch {
-        // Preserve stale data and retry on the next interval.
+        // 保留旧数据，下一次轮询重试。
       } finally {
         loading = false;
       }
@@ -218,21 +292,25 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // slow poll: traffic, assets, system-static (every 15s)
+  // 慢轮询：流量 / 资产 / 系统静态信息 / 工具执行 / LLM 录制（15s）。
   React.useEffect(() => {
     let alive = true;
     const load = async () => {
       try {
-        const [traf, counts, agentList, mcpList, skillList, toolList, profileList, usage] = await Promise.all([
-          api.traffic(0, 50),
-          api.assetCounts(),
-          api.agents(),
-          api.mcpServers(),
-          api.skills(),
-          api.tools(),
-          api.llmProfiles(),
-          api.usageStats(365),
-        ]);
+        const [traf, counts, agentList, mcpList, skillList, toolList, profileList, usage, cmdStats, cmds, recs] =
+          await Promise.all([
+            api.traffic(0, 50),
+            api.assetCounts(),
+            api.agents(),
+            api.mcpServers(),
+            api.skills(),
+            api.tools(),
+            api.llmProfiles(),
+            api.usageStats(365),
+            api.commandStats({}),
+            api.commands({ page: 0, size: 6 }),
+            api.llmRecords({ page: 0, size: 6 }),
+          ]);
         if (!alive) return;
         setTraffic(traf.exchanges ?? []);
         setAssetCounts(counts ?? {});
@@ -242,6 +320,11 @@ export default function DashboardPage() {
         setTools(toolList);
         setLLMProfiles(profileList);
         setUsageStats(usage);
+        setCommandStats(cmdStats.stats ?? []);
+        setRecentCommands(cmds.commands ?? []);
+        setCommandTotal(cmds.total ?? 0);
+        setLLMRecords(recs.records ?? []);
+        setLLMTotal(recs.total ?? 0);
       } catch {
         /* transient errors */
       }
@@ -279,7 +362,7 @@ export default function DashboardPage() {
   );
 
   const recentFindings = React.useMemo(
-    () => [...findings].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, 8),
+    () => [...findings].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, 6),
     [findings],
   );
 
@@ -294,17 +377,46 @@ export default function DashboardPage() {
 
   const totalAssets = React.useMemo(() => Object.values(assetCounts).reduce((a, b) => a + b, 0), [assetCounts]);
 
-  // asset type breakdown
-  const assetByType = React.useMemo(() => {
-    return Object.entries(assetCounts)
-      .filter(([, n]) => n > 0)
-      .sort(([, a], [, b]) => b - a)
-      .slice(0, 8);
-  }, [assetCounts]);
+  // 资产类型：环形图数据
+  const assetSlices = React.useMemo(
+    () =>
+      Object.entries(assetCounts)
+        .filter(([, n]) => n > 0)
+        .sort(([, a], [, b]) => b - a)
+        .slice(0, 5)
+        .map(([type, value], i) => ({
+          name: ASSET_TYPE_LABELS[type] ?? type,
+          value,
+          fill: SLICE_COLORS[i % SLICE_COLORS.length],
+        })),
+    [assetCounts],
+  );
 
-  const assetMax = assetByType[0]?.[1] ?? 1;
+  // 任务状态：环形图数据
+  const taskSlices = React.useMemo(
+    () =>
+      Object.entries(tasksByStatus)
+        .sort(([, a], [, b]) => b - a)
+        .map(([status, value], i) => ({
+          name: TASK_STATUS_LABELS[status] ?? status,
+          value,
+          fill: SLICE_COLORS[i % SLICE_COLORS.length],
+        })),
+    [tasksByStatus],
+  );
 
-  // traffic status code breakdown
+  // 漏洞等级：雷达图数据
+  const severityRadar = React.useMemo(
+    () => [
+      { subject: "严重", value: findingsBySev.critical },
+      { subject: "高危", value: findingsBySev.high },
+      { subject: "中危", value: findingsBySev.medium },
+      { subject: "低危", value: findingsBySev.low },
+    ],
+    [findingsBySev],
+  );
+
+  // 流量状态码
   const trafficByCodes = React.useMemo(() => {
     const m: Record<number, number> = {};
     for (const e of traffic) {
@@ -313,29 +425,31 @@ export default function DashboardPage() {
     }
     return Object.entries(m)
       .sort(([a], [b]) => Number(a) - Number(b))
-      .map(([code, n]) => ({ code: Number(code), n }));
+      .map(([code, n]) => ({ code: Number(code), label: `${code}`, n }));
   }, [traffic]);
 
-  const trafficMax = Math.max(...trafficByCodes.map((x) => x.n), 1);
-  const recentTraffic = [...traffic].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)).slice(0, 5);
+  const trafficErrors = React.useMemo(() => traffic.filter((e) => e.status >= 400).length, [traffic]);
 
-  // system
+  // 工具执行 Top 调用
+  const topTools = React.useMemo(
+    () =>
+      [...commandStats]
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 6)
+        .map((s) => ({ tool: s.tool.length > 14 ? `${s.tool.slice(0, 13)}…` : s.tool, total: s.total })),
+    [commandStats],
+  );
+
+  // ── token 统计 ────────────────────────────────────────────────────────────
+
   const activeProfile = llmProfiles.find((p) => p.is_default);
   const enabledTools = tools.filter((t) => t.enabled);
   const pendingCount = pending.length;
-
-  // ── token stats per LLM profile ──────────────────────────────────────────
-  // tasks whose llm_profile_id is null/undefined used the active default profile
   const defaultProfileId = activeProfile ? Number(activeProfile.id) : null;
 
-  // 数据源开关：旧版 = activity（task.tokens + 会话），新版 = llm_usage 计量账本。
-  const [tokenVersion, setTokenVersion] = React.useState<"old" | "new">("old");
-  // selected profile tab: "all" = 全部; number = specific profile id
-  const [tokenTab, setTokenTab] = React.useState<number | null | "all">("all");
-  // day range for the daily bar chart
+  const [tokenVersion, setTokenVersion] = React.useState<"old" | "new">("new");
   const [tokenDays, setTokenDays] = React.useState<7 | 30 | 90 | 180 | 365>(30);
 
-  // profile 名 → id，用于把 llm_usage 的 profile_name 映射到现有 profile 分栏。
   const profileIdByName = React.useMemo(() => {
     const m = new Map<string, number>();
     for (const p of llmProfiles) m.set(p.name, Number(p.id));
@@ -344,7 +458,6 @@ export default function DashboardPage() {
 
   type Bucket = { input: number; output: number; cacheRead: number; cacheWrite: number; taskCount: number };
 
-  // 旧版：按 profile 归桶（来自 activity 的 task.tokens + 会话用量）。
   const tokenByProfileOld = React.useMemo<Map<number | null, Bucket>>(() => {
     const m = new Map<number | null, Bucket>();
     const fold = (key: number | null, inp: number, out: number, cr: number, cw: number, addTask: boolean) => {
@@ -380,11 +493,9 @@ export default function DashboardPage() {
     return m;
   }, [tasks, convTokens, defaultProfileId]);
 
-  // 新版：按 profile 归桶（来自 llm_usage 全局聚合，逐次调用精确）。
   const tokenByProfileNew = React.useMemo<Map<number | null, Bucket>>(() => {
     const m = new Map<number | null, Bucket>();
     for (const p of usageStats?.by_profile ?? []) {
-      // 未匹配到现有 profile（改名/删除/空名）→ 落到默认桶，仍计入「全部」。
       const key = profileIdByName.get(p.profile_name) ?? defaultProfileId;
       const prev = m.get(key) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, taskCount: 0 };
       m.set(key, {
@@ -392,7 +503,7 @@ export default function DashboardPage() {
         output: prev.output + p.output_tokens,
         cacheRead: prev.cacheRead + p.cache_read_tokens,
         cacheWrite: prev.cacheWrite + p.cache_write_tokens,
-        taskCount: prev.taskCount + p.tasks,
+        taskCount: prev.taskCount,
       });
     }
     return m;
@@ -401,28 +512,21 @@ export default function DashboardPage() {
   const tokenByProfile = tokenVersion === "new" ? tokenByProfileNew : tokenByProfileOld;
 
   const displayedTokens = React.useMemo(() => {
-    if (tokenTab === "all") {
-      let input = 0,
-        output = 0,
-        cacheRead = 0,
-        cacheWrite = 0,
-        taskCount = 0;
-      for (const v of tokenByProfile.values()) {
-        input += v.input;
-        output += v.output;
-        cacheRead += v.cacheRead;
-        cacheWrite += v.cacheWrite;
-        taskCount += v.taskCount;
-      }
-      return { input, output, cacheRead, cacheWrite, taskCount };
+    let input = 0;
+    let output = 0;
+    let cacheRead = 0;
+    let cacheWrite = 0;
+    let taskCount = 0;
+    for (const v of tokenByProfile.values()) {
+      input += v.input;
+      output += v.output;
+      cacheRead += v.cacheRead;
+      cacheWrite += v.cacheWrite;
+      taskCount += v.taskCount;
     }
-    const v = tokenByProfile.get(tokenTab as number | null);
-    return v
-      ? { input: v.input, output: v.output, cacheRead: v.cacheRead, cacheWrite: v.cacheWrite, taskCount: v.taskCount }
-      : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, taskCount: 0 };
-  }, [tokenTab, tokenByProfile]);
+    return { input, output, cacheRead, cacheWrite, taskCount };
+  }, [tokenByProfile]);
 
-  // 旧版每日：把任务/会话的总量按其创建日期归桶（近似，非真实每日消耗）。
   const dailyTokenDataOld = React.useMemo(() => {
     const now = new Date();
     now.setDate(now.getDate() - tokenDays);
@@ -434,7 +538,6 @@ export default function DashboardPage() {
       m.set(date, { input: prev.input + inp, output: prev.output + out, cacheRead: prev.cacheRead + cr });
     };
     for (const t of tasks) {
-      if (tokenTab !== "all" && (t.llm_profile_id ?? defaultProfileId) !== tokenTab) continue;
       fold(
         t.created_at.slice(0, 10),
         t.tokens?.input_tokens ?? 0,
@@ -443,13 +546,11 @@ export default function DashboardPage() {
       );
     }
     for (const c of convTokens) {
-      if (tokenTab !== "all" && (c.llm_profile_id ?? defaultProfileId) !== tokenTab) continue;
       fold(c.created_at.slice(0, 10), c.input_tokens, c.output_tokens, c.cache_read_tokens);
     }
     return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, v]) => ({ date: date.slice(5), ...v }));
-  }, [tasks, convTokens, tokenDays, tokenTab, defaultProfileId]);
+  }, [tasks, convTokens, tokenDays]);
 
-  // 新版每日：来自 llm_usage 的真实每日消耗（ts 是实际调用时刻）。
   const dailyTokenDataNew = React.useMemo(() => {
     const now = new Date();
     now.setDate(now.getDate() - tokenDays);
@@ -457,7 +558,6 @@ export default function DashboardPage() {
     const m = new Map<string, { input: number; output: number; cacheRead: number }>();
     for (const d of usageStats?.daily ?? []) {
       if (d.date < cutoff) continue;
-      if (tokenTab !== "all" && (profileIdByName.get(d.profile_name) ?? defaultProfileId) !== tokenTab) continue;
       const prev = m.get(d.date) ?? { input: 0, output: 0, cacheRead: 0 };
       m.set(d.date, {
         input: prev.input + d.input_tokens,
@@ -466,21 +566,16 @@ export default function DashboardPage() {
       });
     }
     return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, v]) => ({ date: date.slice(5), ...v }));
-  }, [usageStats, tokenDays, tokenTab, profileIdByName, defaultProfileId]);
+  }, [usageStats, tokenDays]);
 
   const dailyTokenData = tokenVersion === "new" ? dailyTokenDataNew : dailyTokenDataOld;
+  const cacheHitPct =
+    displayedTokens.input > 0 ? Math.round((displayedTokens.cacheRead / displayedTokens.input) * 100) : 0;
 
-  // activity kind label
   function kindLabel(a: Activity): string {
     if (a.kind === "tool_use") return a.tool ?? "tool_use";
     if (a.kind === "tool_result") return "tool_result";
     return a.kind;
-  }
-
-  function workerColor(w: string): string {
-    if (w === "planner") return "text-violet-400";
-    if (w === "mainagent") return "text-cyan-400";
-    return "text-blue-400";
   }
 
   function workerBg(w: string): string {
@@ -492,395 +587,607 @@ export default function DashboardPage() {
   // ── render ────────────────────────────────────────────────────────────────
 
   return (
-    <div className="flex flex-1 flex-col gap-4 pb-6">
+    <div className="flex flex-1 flex-col gap-3 pb-6">
       {/* ── Header ── */}
-      <div>
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">总览</h1>
-          <p className="text-xs text-muted-foreground">系统全局状态 · 实时刷新</p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-1">
+          <span className="mono-label">overview · live</span>
+          <h1 className="font-semibold text-xl tracking-tight">全局总览</h1>
+          <p className="text-muted-foreground text-xs">系统全局状态 · 5s 刷新</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border/60 bg-background/30 px-3 py-1.5">
+          <span className="flex items-center gap-1.5">
+            <LiveDot />
+            <span className="mono-label">streaming</span>
+          </span>
+          <span className="h-3 w-px bg-border" />
+          <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+            agents {agents.length} · tools {enabledTools.length} · mcp {mcpServers.length} · skills {skills.length}
+          </span>
         </div>
       </div>
 
-      {/* ── Row 1: 5 stat cards ── */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {/* 活跃任务 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <TargetIcon className="size-3" /> 活跃任务
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-semibold tabular-nums">{tasksByStatus.running ?? 0}</span>
-              <span className="text-xs text-muted-foreground">/ {tasks.length}</span>
-            </div>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px]">
-            {(tasksByStatus.running ?? 0) > 0 && <span className="text-blue-400">探索 {tasksByStatus.running}</span>}
-            {(tasksByStatus.paused ?? 0) > 0 && <span className="text-amber-400">暂停 {tasksByStatus.paused}</span>}
-            {(tasksByStatus.done ?? 0) > 0 && <span className="text-emerald-400">完成 {tasksByStatus.done}</span>}
-            {tasks.length === 0 && <span className="text-muted-foreground">暂无任务</span>}
-          </CardContent>
-        </Card>
-
-        {/* 确认发现 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <BugIcon className="size-3" /> 确认发现
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">{findings.length}</div>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-2.5 text-[10px]">
-            <span className="text-rose-500">严重 {findingsBySev.critical}</span>
-            <span className="text-red-400">高危 {findingsBySev.high}</span>
-            <span className="text-amber-400">中危 {findingsBySev.medium}</span>
-            <span className="text-slate-400">低危 {findingsBySev.low}</span>
-          </CardContent>
-        </Card>
-
-        {/* 资产节点 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <NetworkIcon className="size-3" /> 资产节点
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">{totalAssets}</div>
-          </CardHeader>
-          <CardContent className="text-[10px] text-muted-foreground">跨任务共享</CardContent>
-        </Card>
-
-        {/* 流量交互 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <ActivityIcon className="size-3" /> 流量交互
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">{traffic.length}</div>
-          </CardHeader>
-          <CardContent className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-            {settings?.traffic_capture ? (
-              <>
-                <LiveDot />
-                <span>录制中</span>
-              </>
+      {/* ── KPI ── */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <KpiTile
+          icon={TargetIcon}
+          label="活跃任务"
+          value={
+            <>
+              {tasksByStatus.running ?? 0}
+              <span className="ml-1 font-normal text-muted-foreground text-xs">/ {tasks.length}</span>
+            </>
+          }
+          hint={
+            <span>
+              完成 {tasksByStatus.done ?? 0} · 暂停 {tasksByStatus.paused ?? 0}
+            </span>
+          }
+          accent="text-sky-400"
+        />
+        <KpiTile
+          icon={BugIcon}
+          label="确认发现"
+          value={findings.length}
+          hint={
+            <span className="flex gap-2">
+              <span className="text-rose-400">严重 {findingsBySev.critical}</span>
+              <span className="text-amber-400">高危 {findingsBySev.high}</span>
+            </span>
+          }
+          accent="text-rose-400"
+        />
+        <KpiTile icon={NetworkIcon} label="资产节点" value={totalAssets} hint="跨任务共享" accent="text-violet-400" />
+        <KpiTile
+          icon={ActivityIcon}
+          label="流量交互"
+          value={traffic.length}
+          hint={
+            settings?.traffic_capture ? (
+              <span className="flex items-center gap-1.5">
+                <LiveDot /> 录制中 · 异常 {trafficErrors}
+              </span>
             ) : (
               <span>捕获未开启</span>
-            )}
-          </CardContent>
+            )
+          }
+          accent="text-cyan-400"
+        />
+        <KpiTile
+          icon={ZapIcon}
+          label="Token 用量"
+          value={fmtTokens(displayedTokens.input + displayedTokens.output)}
+          hint={<span>缓存命中 {cacheHitPct}%</span>}
+          accent="text-emerald-400"
+        />
+        <KpiTile
+          icon={ShieldCheckIcon}
+          label="待审批"
+          value={pendingCount}
+          hint={pendingCount > 0 ? <span className="text-amber-400">需要处理</span> : <span>无待审批拦截</span>}
+          accent={pendingCount > 0 ? "text-amber-400" : "text-emerald-400"}
+        />
+      </div>
+
+      {/* ── 趋势 + 任务状态 ── */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+        <Card className="gap-2 p-4 lg:col-span-2">
+          <PanelHeader
+            icon={ZapIcon}
+            title="Token 消耗趋势"
+            extra={
+              <div className="flex items-center gap-1.5">
+                <div className="flex gap-0.5 rounded-md border bg-muted/30 p-0.5">
+                  {(
+                    [
+                      { v: "new", label: "新版" },
+                      { v: "old", label: "旧版" },
+                    ] as const
+                  ).map(({ v, label }) => (
+                    <button
+                      type="button"
+                      key={v}
+                      onClick={() => setTokenVersion(v)}
+                      className={cn(
+                        "rounded px-2 py-0.5 font-medium text-[9px] transition-colors",
+                        tokenVersion === v
+                          ? "bg-background text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-0.5 rounded-md border bg-muted/30 p-0.5">
+                  {(
+                    [
+                      { days: 7, label: "7天" },
+                      { days: 30, label: "30天" },
+                      { days: 90, label: "3月" },
+                    ] as const
+                  ).map(({ days, label }) => (
+                    <button
+                      type="button"
+                      key={days}
+                      onClick={() => setTokenDays(days)}
+                      className={cn(
+                        "rounded px-2 py-0.5 font-medium text-[9px] transition-colors",
+                        tokenDays === days
+                          ? "bg-background text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            }
+          />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-muted-foreground">
+            <span>
+              合计{" "}
+              <strong className="font-mono text-foreground text-xs tabular-nums">
+                {fmtTokens(displayedTokens.input + displayedTokens.output)}
+              </strong>
+            </span>
+            <span>入 {fmtTokens(displayedTokens.input)}</span>
+            <span>出 {fmtTokens(displayedTokens.output)}</span>
+            <span>缓存 {fmtTokens(displayedTokens.cacheRead)}</span>
+            <span>{displayedTokens.taskCount} 个任务</span>
+          </div>
+          {dailyTokenData.length === 0 ? (
+            <EmptyHint text="暂无 Token 数据（发起任务或对话后开始计量）" />
+          ) : (
+            <ChartContainer config={tokenTrendConfig} className="h-[210px] w-full">
+              <AreaChart data={dailyTokenData} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                <defs>
+                  <linearGradient id="fillInput" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="var(--color-input)" stopOpacity={0.55} />
+                    <stop offset="95%" stopColor="var(--color-input)" stopOpacity={0.03} />
+                  </linearGradient>
+                  <linearGradient id="fillOutput" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="var(--color-output)" stopOpacity={0.5} />
+                    <stop offset="95%" stopColor="var(--color-output)" stopOpacity={0.03} />
+                  </linearGradient>
+                  <linearGradient id="fillCache" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="var(--color-cacheRead)" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="var(--color-cacheRead)" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid vertical={false} strokeDasharray="3 3" opacity={0.25} />
+                <XAxis
+                  dataKey="date"
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fontSize: 10 }}
+                  tickMargin={6}
+                  interval="preserveStartEnd"
+                />
+                <YAxis
+                  tickFormatter={(v) => fmtTokens(Number(v))}
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fontSize: 10 }}
+                  width={40}
+                />
+                <ChartTooltip
+                  cursor={false}
+                  content={
+                    <ChartTooltipContent
+                      indicator="line"
+                      formatter={(value, name) => (
+                        <div className="flex w-full items-center justify-between gap-4">
+                          <span>
+                            {(tokenTrendConfig as Record<string, { label: string }>)[String(name)]?.label ??
+                              String(name)}
+                          </span>
+                          <span className="font-mono font-semibold tabular-nums">{fmtTokens(Number(value))}</span>
+                        </div>
+                      )}
+                    />
+                  }
+                />
+                <Area
+                  dataKey="input"
+                  type="monotone"
+                  stroke="var(--color-input)"
+                  strokeWidth={1.6}
+                  fill="url(#fillInput)"
+                />
+                <Area
+                  dataKey="output"
+                  type="monotone"
+                  stroke="var(--color-output)"
+                  strokeWidth={1.6}
+                  fill="url(#fillOutput)"
+                />
+                <Area
+                  dataKey="cacheRead"
+                  type="monotone"
+                  stroke="var(--color-cacheRead)"
+                  strokeWidth={1.4}
+                  strokeDasharray="4 3"
+                  fill="url(#fillCache)"
+                />
+              </AreaChart>
+            </ChartContainer>
+          )}
         </Card>
 
-        {/* LLM 用量 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <ZapIcon className="size-3" /> Token 用量
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">
-              {fmtTokens(displayedTokens.input + displayedTokens.output) || "—"}
-            </div>
-          </CardHeader>
-          <CardContent className="text-[10px] text-muted-foreground">
-            入 {fmtTokens(displayedTokens.input)}（含缓存 {fmtTokens(displayedTokens.cacheRead)}）· 出{" "}
-            {fmtTokens(displayedTokens.output)}
-          </CardContent>
+        <Card className="gap-2 p-4">
+          <PanelHeader
+            icon={TargetIcon}
+            title="任务状态"
+            extra={<span className="font-mono text-[10px] text-muted-foreground tabular-nums">{tasks.length} 个</span>}
+          />
+          {taskSlices.length === 0 ? (
+            <EmptyHint text="暂无任务" />
+          ) : (
+            <>
+              <div className="relative">
+                <ChartContainer config={{ value: { label: "任务" } }} className="mx-auto h-[168px] w-full">
+                  <PieChart>
+                    <Pie
+                      data={taskSlices}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={52}
+                      outerRadius={74}
+                      paddingAngle={3}
+                      strokeWidth={0}
+                    >
+                      {taskSlices.map((s) => (
+                        <Cell key={s.name} fill={s.fill} />
+                      ))}
+                    </Pie>
+                    <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel />} />
+                  </PieChart>
+                </ChartContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="font-semibold text-xl tabular-nums leading-none">{tasks.length}</span>
+                  <span className="mono-label mt-1 text-[8px]">total</span>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-border/50 pt-2">
+                {taskSlices.map((s) => (
+                  <LegendDot key={s.name} color={s.fill} label={s.name} value={s.value} />
+                ))}
+              </div>
+            </>
+          )}
         </Card>
       </div>
 
-      {/* ── Row 2: LLM Token 消耗 ── */}
-      <Card className="p-4">
-        {/* Header */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold">
-            <ZapIcon className="size-3.5 text-muted-foreground" />
-            LLM Token 消耗
-            {/* 数据源开关：旧版=activity 统计（含历史任务），新版=llm_usage 计量账本（更准，仅覆盖启用后） */}
-            <div className="ml-1 flex gap-0.5 rounded-md border bg-muted/30 p-0.5">
-              {(
-                [
-                  { v: "old", label: "旧版" },
-                  { v: "new", label: "新版" },
-                ] as const
-              ).map(({ v, label }) => (
-                <button
-                  type="button"
-                  key={v}
-                  onClick={() => setTokenVersion(v)}
-                  title={
-                    v === "new"
-                      ? "新版：来自 llm_usage 计量账本，逐次调用精确、含中断消耗；仅覆盖启用后的数据"
-                      : "旧版：来自 activity 统计（含历史任务），中断消耗不计、无法精确到模型"
-                  }
+      {/* ── 漏洞雷达 + 资产构成 + 流量状态码 ── */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+        <Card className="gap-2 p-4">
+          <PanelHeader
+            icon={BugIcon}
+            title="漏洞等级雷达"
+            extra={<span className="font-mono text-[10px] text-muted-foreground tabular-nums">{findings.length}</span>}
+          />
+          {findings.length === 0 ? (
+            <EmptyHint text="暂无确认漏洞" />
+          ) : (
+            <ChartContainer config={severityConfig} className="mx-auto h-[190px] w-full">
+              <RadarChart data={severityRadar} outerRadius="72%">
+                <PolarGrid stroke="var(--border)" />
+                <PolarAngleAxis dataKey="subject" tick={{ fontSize: 10 }} />
+                <Radar
+                  dataKey="value"
+                  stroke="var(--chart-5)"
+                  strokeWidth={1.6}
+                  fill="var(--chart-5)"
+                  fillOpacity={0.28}
+                  dot
+                />
+              </RadarChart>
+            </ChartContainer>
+          )}
+          <div className="grid grid-cols-4 gap-1 border-t border-border/50 pt-2 text-center">
+            {[
+              { label: "严重", v: findingsBySev.critical, cls: "text-rose-400" },
+              { label: "高危", v: findingsBySev.high, cls: "text-red-400" },
+              { label: "中危", v: findingsBySev.medium, cls: "text-amber-400" },
+              { label: "低危", v: findingsBySev.low, cls: "text-muted-foreground" },
+            ].map((s) => (
+              <div key={s.label}>
+                <div className={cn("font-mono font-semibold tabular-nums", s.cls)}>{s.v}</div>
+                <div className="text-[9px] text-muted-foreground">{s.label}</div>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        <Card className="gap-2 p-4">
+          <PanelHeader
+            icon={NetworkIcon}
+            title="资产构成"
+            extra={<span className="font-mono text-[10px] text-muted-foreground tabular-nums">{totalAssets}</span>}
+          />
+          {assetSlices.length === 0 ? (
+            <EmptyHint text="暂无资产数据" />
+          ) : (
+            <div className="flex items-center gap-2">
+              <div className="relative shrink-0">
+                <ChartContainer config={{ value: { label: "资产" } }} className="h-[150px] w-[150px]">
+                  <PieChart>
+                    <Pie
+                      data={assetSlices}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={44}
+                      outerRadius={64}
+                      paddingAngle={2}
+                      strokeWidth={0}
+                    >
+                      {assetSlices.map((s) => (
+                        <Cell key={s.name} fill={s.fill} />
+                      ))}
+                    </Pie>
+                    <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel />} />
+                  </PieChart>
+                </ChartContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="font-semibold text-base tabular-nums leading-none">{totalAssets}</span>
+                  <span className="mono-label mt-0.5 text-[8px]">nodes</span>
+                </div>
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                {assetSlices.map((s) => (
+                  <LegendDot key={s.name} color={s.fill} label={s.name} value={s.value} />
+                ))}
+              </div>
+            </div>
+          )}
+        </Card>
+
+        <Card className="gap-2 p-4">
+          <PanelHeader
+            icon={ActivityIcon}
+            title="流量状态码"
+            extra={
+              <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                {traffic.length} 次 · 异常 {trafficErrors}
+              </span>
+            }
+          />
+          {trafficByCodes.length === 0 ? (
+            <EmptyHint text="暂无流量数据" />
+          ) : (
+            <ChartContainer config={trafficConfig} className="h-[190px] w-full">
+              <BarChart data={trafficByCodes} margin={{ top: 8, right: 4, bottom: 0, left: 0 }}>
+                <CartesianGrid vertical={false} strokeDasharray="3 3" opacity={0.25} />
+                <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 10 }} tickMargin={6} />
+                <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 10 }} width={28} allowDecimals={false} />
+                <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel />} />
+                <Bar dataKey="n" radius={[4, 4, 0, 0]} maxBarSize={46}>
+                  {trafficByCodes.map((c) => (
+                    <Cell key={c.code} fill={codeFill(c.code)} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ChartContainer>
+          )}
+        </Card>
+      </div>
+
+      {/* ── 工具执行 + LLM 录制 + 系统状态 ── */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+        <Card className="gap-2 p-4">
+          <PanelHeader
+            icon={TerminalIcon}
+            title="工具执行"
+            extra={
+              <Link
+                href="/function/commands"
+                className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+              >
+                全部 {commandTotal} <ArrowUpRightIcon className="size-3" />
+              </Link>
+            }
+          />
+          {topTools.length === 0 ? (
+            <EmptyHint text="暂无工具调用" />
+          ) : (
+            <ChartContainer config={toolConfig} className="h-[168px] w-full">
+              <BarChart data={topTools} layout="vertical" margin={{ top: 2, right: 8, bottom: 2, left: 0 }}>
+                <XAxis type="number" hide />
+                <YAxis
+                  type="category"
+                  dataKey="tool"
+                  tickLine={false}
+                  axisLine={false}
+                  width={96}
+                  tick={{ fontSize: 10 }}
+                />
+                <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel />} />
+                <Bar dataKey="total" radius={[0, 4, 4, 0]} maxBarSize={16}>
+                  {topTools.map((t, i) => (
+                    <Cell key={t.tool} fill={SLICE_COLORS[i % SLICE_COLORS.length]} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ChartContainer>
+          )}
+          <div className="space-y-1 border-t border-border/50 pt-2">
+            {recentCommands.slice(0, 3).map((c) => (
+              <div key={c.id} className="flex items-center gap-1.5 text-[10px]">
+                <span
                   className={cn(
-                    "rounded px-2 py-0.5 text-[9px] font-medium transition-colors",
-                    tokenVersion === v
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground",
+                    "shrink-0 rounded border px-1 font-mono text-[9px]",
+                    c.is_error
+                      ? "border-red-500/30 bg-red-500/10 text-red-400"
+                      : "border-emerald-500/30 bg-emerald-500/10 text-emerald-400",
                   )}
                 >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <span className="text-[10px] font-normal text-muted-foreground">
-              {tokenVersion === "new" ? "llm_usage" : "activity"}
-            </span>
+                  {c.is_error ? "err" : "ok"}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{c.tool}</span>
+                <span className="shrink-0 text-[9px] text-muted-foreground tabular-nums">{fmtRel(c.created_at)}</span>
+              </div>
+            ))}
           </div>
-          {/* Profile tabs */}
-          <div className="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setTokenTab("all")}
+        </Card>
+
+        <Card className="gap-2 p-4">
+          <PanelHeader
+            icon={RadioIcon}
+            title="LLM 录制"
+            extra={
+              <Link
+                href="/function/llm-records"
+                className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+              >
+                全部 {llmTotal} <ArrowUpRightIcon className="size-3" />
+              </Link>
+            }
+          />
+          <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-2.5 py-1.5">
+            <span className="text-[10px] text-muted-foreground">录制开关</span>
+            <Badge
+              variant="outline"
               className={cn(
-                "rounded-md px-2.5 py-1 text-[10px] font-medium transition-colors",
-                tokenTab === "all"
-                  ? "bg-foreground text-background"
-                  : "bg-muted/30 text-muted-foreground hover:text-foreground",
+                "text-[10px]",
+                settings?.llm_record
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                  : "text-muted-foreground",
               )}
             >
-              全部
-            </button>
-            {llmProfiles.map((p) => {
-              const key = Number(p.id);
-              const hasData = tokenByProfile.has(key) || (p.is_default && tokenByProfile.has(defaultProfileId));
-              const resolvedKey = tokenByProfile.has(key) ? key : p.is_default ? defaultProfileId : key;
-              return (
-                <button
-                  type="button"
-                  key={p.id}
-                  onClick={() => setTokenTab(resolvedKey)}
-                  className={cn(
-                    "flex items-center gap-1 rounded-md px-2.5 py-1 text-[10px] font-medium transition-colors",
-                    tokenTab === resolvedKey
-                      ? "bg-foreground text-background"
-                      : "bg-muted/30 text-muted-foreground hover:text-foreground",
-                    !hasData && "opacity-40",
-                  )}
-                >
-                  {p.name}
-                  {p.is_default && (
-                    <span
-                      className={cn(
-                        "rounded px-1 py-0 text-[8px]",
-                        tokenTab === resolvedKey
-                          ? "bg-background/20 text-background"
-                          : "bg-emerald-500/20 text-emerald-400",
-                      )}
-                    >
-                      默认
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+              {settings?.llm_record ? "已开启" : "已关闭"}
+            </Badge>
           </div>
-        </div>
-
-        {/* Body: metrics left + bar chart right */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[220px_1fr]">
-          {/* Left: key metrics */}
-          <div className="flex flex-col gap-4">
-            {/* Total */}
-            <div>
-              <div className="text-[10px] text-muted-foreground">合计 (输入+输出)</div>
-              <div className="mt-0.5 text-3xl font-bold tabular-nums tracking-tight">
-                {fmtTokens(displayedTokens.input + displayedTokens.output) || "—"}
-              </div>
-              <div className="mt-0.5 text-[10px] text-muted-foreground">{displayedTokens.taskCount} 个任务</div>
-            </div>
-
-            {/* Per-type bars */}
-            <div className="space-y-3">
-              {(() => {
-                // input 已含缓存；拆成不重叠三段：未命中输入 + 缓存命中 + 输出 = 总量。
-                const total = displayedTokens.input + displayedTokens.output;
-                return [
-                  {
-                    label: "输入(未命中)",
-                    value: displayedTokens.input - displayedTokens.cacheRead,
-                    barColor: dailyTrendConfig.input.color!,
-                    text: "text-blue-400",
-                  },
-                  {
-                    label: "缓存命中",
-                    value: displayedTokens.cacheRead,
-                    barColor: dailyTrendConfig.cacheRead.color!,
-                    text: "text-emerald-400",
-                  },
-                  {
-                    label: "输出",
-                    value: displayedTokens.output,
-                    barColor: dailyTrendConfig.output.color!,
-                    text: "text-violet-400",
-                  },
-                ].map(({ label, value, barColor, text }) => {
-                  const pct = total > 0 ? (value / total) * 100 : 0;
-                  return (
-                    <div key={label}>
-                      <div className="mb-1 flex items-center justify-between text-[10px]">
-                        <span className="text-muted-foreground">{label}</span>
-                        <span className={cn("font-mono font-semibold tabular-nums", text)}>{fmtTokens(value)}</span>
-                      </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full transition-all duration-500"
-                          style={{ width: `${pct}%`, background: barColor }}
-                        />
-                      </div>
-                    </div>
-                  );
-                });
-              })()}
-            </div>
-
-            {/* Cache hit rate */}
-            {(() => {
-              // input 已含缓存 → 命中率 = 缓存命中 / 总输入。
-              const denominator = displayedTokens.input;
-              const hitPct = denominator > 0 ? Math.round((displayedTokens.cacheRead / denominator) * 100) : 0;
-              return (
-                <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2 text-[10px]">
-                  <span className="text-muted-foreground">缓存命中率</span>
+          <div className="flex flex-col gap-1">
+            {llmRecords.length === 0 ? (
+              <div className="py-6 text-center text-[11px] text-muted-foreground">暂无录制记录</div>
+            ) : (
+              llmRecords.slice(0, 5).map((r) => (
+                <div key={r.id} className="flex items-center gap-1.5 border-b border-border/40 py-1 last:border-0">
                   <span
-                    className={cn("font-semibold tabular-nums", hitPct > 50 ? "text-emerald-400" : "text-amber-400")}
-                  >
-                    {hitPct}%
+                    className={cn(
+                      "size-1.5 shrink-0 rounded-full",
+                      r.status === "ok" ? "bg-emerald-400" : "bg-red-400",
+                    )}
+                  />
+                  <span className="min-w-0 flex-1 truncate font-mono text-[10px]">{r.model || r.profile_name}</span>
+                  <span className="shrink-0 font-mono text-[9px] text-muted-foreground tabular-nums">
+                    {r.latency_ms}ms
+                  </span>
+                  <span className="shrink-0 font-mono text-[9px] text-muted-foreground tabular-nums">
+                    {fmtTokens(r.input_tokens + r.output_tokens)}
                   </span>
                 </div>
-              );
-            })()}
-          </div>
-
-          {/* Right: daily bar chart */}
-          <div className="flex min-h-0 flex-col">
-            <div className="mb-2 flex items-center justify-between">
-              <div className="flex gap-3 text-[9px] text-muted-foreground">
-                {(["input", "output", "cacheRead"] as const).map((k) => (
-                  <span key={k} className="flex items-center gap-1">
-                    <span
-                      className="inline-block size-2 rounded-sm"
-                      style={{ background: dailyTrendConfig[k].color }}
-                    />
-                    {dailyTrendConfig[k].label}
-                  </span>
-                ))}
-              </div>
-              <div className="flex gap-0.5 rounded-md border bg-muted/30 p-0.5">
-                {(
-                  [
-                    { days: 7, label: "7天" },
-                    { days: 30, label: "30天" },
-                    { days: 90, label: "3月" },
-                    { days: 180, label: "6月" },
-                    { days: 365, label: "一年" },
-                  ] as const
-                ).map(({ days, label }) => (
-                  <button
-                    type="button"
-                    key={days}
-                    onClick={() => setTokenDays(days)}
-                    className={cn(
-                      "rounded px-2.5 py-0.5 text-[9px] font-medium transition-colors",
-                      tokenDays === days
-                        ? "bg-background text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {dailyTokenData.length === 0 ? (
-              <div
-                className="flex flex-1 items-center justify-center rounded-lg border bg-muted/10 text-xs text-muted-foreground"
-                style={{ minHeight: 180 }}
-              >
-                暂无数据
-              </div>
-            ) : (
-              <ChartContainer config={dailyTrendConfig} className="h-[200px] w-full">
-                <BarChart data={dailyTokenData} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} maxBarSize={40}>
-                  <CartesianGrid vertical={false} />
-                  <XAxis
-                    dataKey="date"
-                    tickLine={false}
-                    axisLine={false}
-                    tick={{ fontSize: 10 }}
-                    tickMargin={6}
-                    interval="preserveStartEnd"
-                  />
-                  <YAxis
-                    tickFormatter={(v) => fmtTokens(Number(v))}
-                    tickLine={false}
-                    axisLine={false}
-                    tick={{ fontSize: 10 }}
-                    width={44}
-                  />
-                  <ChartTooltip
-                    cursor={false}
-                    content={
-                      <ChartTooltipContent
-                        indicator="line"
-                        formatter={(value, name) => (
-                          <div className="flex w-full items-center justify-between gap-4">
-                            <span>
-                              {(dailyTrendConfig as Record<string, { label: string }>)[String(name)]?.label ??
-                                String(name)}
-                            </span>
-                            <span className="font-mono font-semibold tabular-nums">{fmtTokens(Number(value))}</span>
-                          </div>
-                        )}
-                      />
-                    }
-                  />
-                  <Bar dataKey="input" stackId="1" fill="var(--color-input)" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="output" stackId="1" fill="var(--color-output)" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="cacheRead" stackId="1" fill="var(--color-cacheRead)" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ChartContainer>
+              ))
             )}
           </div>
-        </div>
-      </Card>
+        </Card>
 
-      {/* ── Row 3: 活动流 | 发现 ── */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        {/* 活动流 */}
-        <Card className="p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-xs font-semibold">
-              <ActivityIcon className="size-3.5 text-muted-foreground" />
-              活动流
+        <Card className="gap-2 p-4">
+          <PanelHeader icon={ShieldCheckIcon} title="系统状态" />
+          <div className="flex flex-col gap-1.5">
+            {[
+              {
+                label: "LLM 配置",
+                value: stats?.llm_configured ? "已配置" : "未配置",
+                ok: !!stats?.llm_configured,
+              },
+              {
+                label: "流量捕获",
+                value: settings?.traffic_capture ? "开启" : "关闭",
+                ok: !!settings?.traffic_capture,
+              },
+              {
+                label: "LLM 录制",
+                value: settings?.llm_record ? "开启" : "关闭",
+                ok: !!settings?.llm_record,
+              },
+            ].map((row) => (
+              <div
+                key={row.label}
+                className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-2.5 py-1.5"
+              >
+                <span className="text-[10px] text-muted-foreground">{row.label}</span>
+                <span
+                  className={cn(
+                    "flex items-center gap-1 font-mono text-[10px]",
+                    row.ok ? "text-emerald-400" : "text-muted-foreground",
+                  )}
+                >
+                  <span className={cn("size-1.5 rounded-full", row.ok ? "bg-emerald-400" : "bg-muted-foreground/50")} />
+                  {row.value}
+                </span>
+              </div>
+            ))}
+            {activeProfile && (
+              <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-2.5 py-1.5">
+                <span className="text-[10px] text-muted-foreground">激活模型</span>
+                <span className="truncate font-mono text-[10px]">{activeProfile.model}</span>
+              </div>
+            )}
+          </div>
+
+          {pendingCount > 0 ? (
+            <div className="mt-1">
+              <div className="mb-1 font-medium text-[10px] text-amber-400">待审批 ({pendingCount})</div>
+              <div className="flex flex-col gap-1">
+                {pending.slice(0, 3).map((p) => (
+                  <Link
+                    key={p.id}
+                    href="/system/intercept/approvals"
+                    className="flex items-center justify-between rounded-lg border border-amber-500/20 bg-amber-500/5 px-2 py-1.5 hover:bg-amber-500/10"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-[10px] font-medium">{p.tool_name}</div>
+                      <div className="truncate text-[9px] text-muted-foreground">{p.agent_name}</div>
+                    </div>
+                    <ArrowUpRightIcon className="size-3 shrink-0 text-amber-400" />
+                  </Link>
+                ))}
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] text-muted-foreground">
-                {activity.filter((a) => a.kind !== "usage").length} 条事件
-              </span>
+          ) : (
+            <div className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-border/60 px-3 py-2.5 text-[10px] text-muted-foreground">
+              <ShieldCheckIcon className="size-3.5 text-emerald-500/60" />
+              无待审批拦截
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* ── 活动流 | 发现 ── */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <Card className="gap-2 p-4">
+          <PanelHeader
+            icon={ActivityIcon}
+            title="活动流"
+            extra={
               <Link
                 href="/function/tasks"
                 className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
               >
                 查看任务 <ArrowUpRightIcon className="size-3" />
               </Link>
-            </div>
-          </div>
-
-          <div className="mb-2.5 flex flex-wrap gap-1.5">
+            }
+          />
+          <div className="flex flex-wrap gap-1.5">
             {(["tool_use", "tool_result", "text", "thinking", "result"] as const).map((kind) => {
               const count = activity.filter((a) => a.kind === kind).length;
               if (count === 0) return null;
               return (
-                <span key={kind} className="rounded border bg-muted/20 px-1.5 py-0.5 text-[9px] text-muted-foreground">
+                <span
+                  key={kind}
+                  className="rounded border border-border/60 bg-muted/20 px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground"
+                >
                   {kind} <strong className="text-foreground/70">{count}</strong>
                 </span>
               );
             })}
           </div>
-
-          <div className="divide-y">
+          <div className="divide-y divide-border/50">
             {recentActivity.length === 0 ? (
-              <div className="py-4 text-center text-xs text-muted-foreground">暂无活动记录</div>
+              <div className="py-4 text-center text-[11px] text-muted-foreground">暂无活动记录</div>
             ) : (
               recentActivity.map((a) => (
                 <div key={a.seq} className="flex gap-2.5 py-2">
@@ -893,39 +1200,32 @@ export default function DashboardPage() {
                     {a.worker}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-medium">{kindLabel(a)}</div>
+                    <div className="font-medium text-[11px]">{kindLabel(a)}</div>
                     <div className="mt-0.5 truncate text-[10px] text-muted-foreground">{a.summary}</div>
                   </div>
-                  <div className="shrink-0 text-right">
-                    <Badge variant="outline" className="px-1.5 py-0 text-[9px] text-muted-foreground">
-                      {a.kind}
-                    </Badge>
-                    <div className="mt-0.5 text-[9px] tabular-nums text-muted-foreground">{fmtRel(a.ts)}</div>
-                  </div>
+                  <span className="shrink-0 text-[9px] text-muted-foreground tabular-nums">{fmtRel(a.ts)}</span>
                 </div>
               ))
             )}
           </div>
         </Card>
 
-        {/* 发现 */}
-        <Card className="p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-xs font-semibold">
-              <BugIcon className="size-3.5 text-muted-foreground" />
-              发现
-            </div>
-            <Link
-              href="/function/findings"
-              className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
-            >
-              全部 <ArrowUpRightIcon className="size-3" />
-            </Link>
-          </div>
-
-          <div className="divide-y">
+        <Card className="gap-2 p-4">
+          <PanelHeader
+            icon={BugIcon}
+            title="最新发现"
+            extra={
+              <Link
+                href="/function/findings"
+                className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+              >
+                全部 <ArrowUpRightIcon className="size-3" />
+              </Link>
+            }
+          />
+          <div className="divide-y divide-border/50">
             {recentFindings.length === 0 ? (
-              <div className="py-4 text-center text-xs text-muted-foreground">暂无发现</div>
+              <div className="py-4 text-center text-[11px] text-muted-foreground">暂无发现</div>
             ) : (
               recentFindings.map((f) => (
                 <div key={f.id} className="flex items-start gap-2 py-2">
@@ -936,16 +1236,16 @@ export default function DashboardPage() {
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-semibold">{f.vulnclass}</span>
+                      <span className="font-semibold text-[11px]">{f.vulnclass}</span>
                       {f.task_description && (
                         <span className="truncate text-[10px] text-muted-foreground">{f.task_description}</span>
                       )}
                     </div>
-                    <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-muted-foreground">
+                    <div className="mt-0.5 line-clamp-2 text-[10px] text-muted-foreground leading-snug">
                       {f.summary}
                     </div>
                   </div>
-                  <span className="shrink-0 text-[9px] tabular-nums text-muted-foreground">{fmtRel(f.ts)}</span>
+                  <span className="shrink-0 text-[9px] text-muted-foreground tabular-nums">{fmtRel(f.ts)}</span>
                 </div>
               ))
             )}
@@ -953,12 +1253,12 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      {/* ── Row 4: 任务表格 ── */}
-      <Card className="overflow-hidden p-0">
-        <div className="flex items-center justify-between border-b px-4 py-3">
-          <div className="flex items-center gap-1.5 text-xs font-semibold">
+      {/* ── 任务表格 ── */}
+      <Card className="overflow-hidden py-0">
+        <div className="flex items-center justify-between border-b border-border/60 px-4 py-3">
+          <div className="flex items-center gap-1.5 font-semibold text-[11px] uppercase tracking-wide">
             <ClockIcon className="size-3.5 text-muted-foreground" />
-            任务
+            最近任务
           </div>
           <div className="flex items-center gap-2">
             <span className="text-[10px] text-muted-foreground">{tasks.length} 个任务</span>
@@ -972,11 +1272,11 @@ export default function DashboardPage() {
         </div>
         <table className="w-full border-collapse text-xs">
           <thead>
-            <tr className="border-b">
+            <tr className="border-b border-border/60">
               {["任务", "状态", "引擎", "目标进度", "在途", "最近活动"].map((h) => (
                 <th
                   key={h}
-                  className="px-4 py-2 text-left text-[9px] font-semibold uppercase tracking-widest text-muted-foreground first:pl-4"
+                  className="px-4 py-2 text-left font-semibold text-[9px] text-muted-foreground uppercase tracking-widest"
                 >
                   {h}
                 </th>
@@ -994,7 +1294,10 @@ export default function DashboardPage() {
               sortedTasks.map((t) => {
                 const goalsPct = t.goals_total ? Math.round(((t.goals_met ?? 0) / t.goals_total) * 100) : null;
                 return (
-                  <tr key={t.id} className="border-b last:border-0 transition-colors hover:bg-muted/30">
+                  <tr
+                    key={t.id}
+                    className="border-b border-border/50 transition-colors last:border-0 hover:bg-muted/30"
+                  >
                     <td className="max-w-xs px-4 py-3">
                       <Link href={`/function/tasks/detail?id=${t.id}`} className="group flex flex-col">
                         <span className="truncate font-medium group-hover:underline">{t.description}</span>
@@ -1030,7 +1333,7 @@ export default function DashboardPage() {
                         <span className="text-muted-foreground">—</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 tabular-nums text-muted-foreground">
+                    <td className="px-4 py-3 text-muted-foreground tabular-nums">
                       {fmtRel(t.last_activity_unix ?? t.created_unix)}
                     </td>
                   </tr>
@@ -1040,172 +1343,6 @@ export default function DashboardPage() {
           </tbody>
         </table>
       </Card>
-
-      {/* ── Row 5: 资产分布 | 流量状态码 | 拦截 & 待审批 ── */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-        {/* 资产分布 */}
-        <Card className="p-4">
-          <SectionTitle icon={NetworkIcon} sub="按类型">
-            资产分布
-          </SectionTitle>
-
-          {assetByType.length === 0 ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">暂无资产数据</div>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {assetByType.map(([type, count]) => (
-                <div key={type} className="flex items-center gap-2 text-xs">
-                  <span className="w-8 shrink-0 text-right text-[10px] text-muted-foreground">
-                    {ASSET_TYPE_LABELS[type] ?? type}
-                  </span>
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                    <div
-                      className={cn("h-full rounded-full", ASSET_COLORS[type] ?? "bg-slate-400")}
-                      style={{ width: `${(count / assetMax) * 100}%` }}
-                    />
-                  </div>
-                  <span className="w-4 text-right tabular-nums">{count}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="mt-3 border-t pt-3 text-[10px] text-muted-foreground">共 {totalAssets} 节点</div>
-        </Card>
-
-        {/* 流量状态码 */}
-        <Card className="p-4">
-          <SectionTitle icon={ActivityIcon} sub={`${traffic.length} 次请求`}>
-            流量状态码
-          </SectionTitle>
-
-          {/* bar chart */}
-          {trafficByCodes.length === 0 ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">暂无流量数据</div>
-          ) : (
-            <>
-              <div className="mb-3 flex items-end gap-2" style={{ height: 52 }}>
-                {trafficByCodes.map(({ code, n }) => (
-                  <div key={code} className="flex flex-1 flex-col items-center gap-1">
-                    <span className="text-[9px] tabular-nums text-muted-foreground">{n}</span>
-                    <div
-                      className={cn("w-full min-h-1 rounded-sm", statusBg(code), "opacity-80")}
-                      style={{ height: Math.max(4, (n / trafficMax) * 36) }}
-                    />
-                    <span className={cn("text-[9px] font-mono", statusColor(code))}>{code}</span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="border-t pt-2.5">
-                <div className="mb-1.5 text-[10px] text-muted-foreground">最近请求</div>
-                <div className="flex flex-col gap-1.5">
-                  {recentTraffic.map((e) => (
-                    <div key={e.id} className="flex items-center gap-1.5 text-[10px]">
-                      <span
-                        className={cn(
-                          "shrink-0 rounded border px-1 py-0 font-mono text-[9px]",
-                          e.method === "GET"
-                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                            : "border-blue-500/30 bg-blue-500/10 text-blue-400",
-                        )}
-                      >
-                        {e.method}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                        {e.host}
-                        {e.url.replace(/^https?:\/\/[^/]+/, "").substring(0, 30)}
-                      </span>
-                      <span className={cn("shrink-0 font-mono text-[9px]", statusColor(e.status))}>{e.status}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
-        </Card>
-
-        {/* 系统状态 & 待审批 */}
-        <Card className="p-4">
-          <SectionTitle icon={ShieldCheckIcon}>系统状态</SectionTitle>
-
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2">
-              <div className="text-[10px] text-muted-foreground">LLM 配置</div>
-              <Badge
-                variant="outline"
-                className={cn(
-                  "text-[10px]",
-                  stats?.llm_configured
-                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                    : "border-red-500/30 bg-red-500/10 text-red-400",
-                )}
-              >
-                {stats?.llm_configured ? "已配置" : "未配置"}
-              </Badge>
-            </div>
-
-            <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2">
-              <div className="text-[10px] text-muted-foreground">流量捕获</div>
-              <Badge
-                variant="outline"
-                className={cn(
-                  "text-[10px]",
-                  settings?.traffic_capture
-                    ? "border-violet-500/30 bg-violet-500/10 text-violet-400"
-                    : "text-muted-foreground",
-                )}
-              >
-                {settings?.traffic_capture ? "开启" : "关闭"}
-              </Badge>
-            </div>
-
-            {activeProfile && (
-              <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2">
-                <div className="text-[10px] text-muted-foreground">激活模型</div>
-                <span className="font-mono text-[10px]">{activeProfile.model}</span>
-              </div>
-            )}
-          </div>
-
-          {/* pending approvals */}
-          {pendingCount > 0 && (
-            <div className="mt-3">
-              <div className="mb-1.5 text-[10px] font-medium text-amber-400">待审批 ({pendingCount})</div>
-              <div className="flex flex-col gap-1.5">
-                {pending.slice(0, 3).map((p) => (
-                  <Link
-                    key={p.id}
-                    href="/system/intercept/approvals"
-                    className="flex items-center justify-between rounded-lg border border-amber-500/20 bg-amber-500/5 px-2.5 py-2 hover:bg-amber-500/10"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[10px] font-medium">{p.tool_name}</div>
-                      <div className="text-[9px] text-muted-foreground">{p.agent_name}</div>
-                    </div>
-                    <ArrowUpRightIcon className="size-3 shrink-0 text-amber-400" />
-                  </Link>
-                ))}
-                {pendingCount > 3 && (
-                  <Link
-                    href="/system/intercept/approvals"
-                    className="text-center text-[10px] text-muted-foreground hover:text-foreground"
-                  >
-                    还有 {pendingCount - 3} 条…
-                  </Link>
-                )}
-              </div>
-            </div>
-          )}
-
-          {pendingCount === 0 && (
-            <div className="mt-3 rounded-lg border bg-muted/10 px-3 py-3 text-center text-[10px] text-muted-foreground">
-              <ShieldCheckIcon className="mx-auto mb-1 size-4 text-emerald-500/50" />
-              无待审批拦截
-            </div>
-          )}
-        </Card>
-      </div>
     </div>
   );
 }

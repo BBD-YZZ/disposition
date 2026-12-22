@@ -71,6 +71,8 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
       <AppSidebar variant={variant} collapsible={collapsible} />
       <SidebarInset
         className={cn(
+          // 内容区保持透明，让全局氛围背景层透出来（氛围层在 body 的 -z-10）。
+          "bg-transparent",
           "[html[data-content-layout=centered]_&>*]:mx-auto",
           "[html[data-content-layout=centered]_&>*]:w-full",
           "[html[data-content-layout=centered]_&>*]:max-w-screen-2xl",

@@ -27,6 +27,7 @@ const themePresetLabels = {
   brutalist: "粗野主义",
   "soft-pop": "柔和亮彩",
   tangerine: "橘色",
+  "black-star": "黑色星空",
 } satisfies Record<ThemePreset, string>;
 
 export function LayoutControls() {
@@ -106,7 +107,7 @@ export function LayoutControls() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button size="icon" aria-label="界面偏好">
+        <Button size="icon" variant="outline" className="border-border/60 bg-background/30" aria-label="界面偏好">
           <Settings />
         </Button>
       </PopoverTrigger>

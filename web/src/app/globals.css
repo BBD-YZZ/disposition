@@ -6,6 +6,7 @@
 @import "../styles/presets/brutalist.css";
 @import "../styles/presets/soft-pop.css";
 @import "../styles/presets/tangerine.css";
+@import "../styles/presets/black-star.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -52,79 +53,104 @@
   --font-sans: var(--font-sans);
 }
 
-/* Default theme styles (used when no data-theme-preset is set or when 'default' is selected).
-These serve as the fallback; there is no separate default.css file. */
+/* Default theme: "Glass Navy Command Deck".
+Light mode is the daylight variant of the same system — cool blue-tinted paper,
+deep teal accent, translucent surfaces. No separate default.css file. */
 :root {
-  --radius: 0.625rem;
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --radius: 0.75rem;
+
+  --background: oklch(0.977 0.007 240);
+  --foreground: oklch(0.235 0.032 258);
+
+  --card: oklch(1 0 0 / 0.72);
+  --card-foreground: oklch(0.235 0.032 258);
+  --popover: oklch(1 0 0 / 0.95);
+  --popover-foreground: oklch(0.235 0.032 258);
+
+  --primary: oklch(0.5 0.12 219);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.945 0.012 240 / 0.85);
+  --secondary-foreground: oklch(0.28 0.03 258);
+  --muted: oklch(0.95 0.01 240 / 0.8);
+  --muted-foreground: oklch(0.48 0.022 255);
+  --accent: oklch(0.93 0.022 230 / 0.9);
+  --accent-foreground: oklch(0.26 0.03 258);
+  --destructive: oklch(0.58 0.22 27.325);
+  --border: oklch(0.55 0.04 240 / 0.18);
+  --input: oklch(0.55 0.04 240 / 0.24);
+  --ring: oklch(0.55 0.115 218 / 0.5);
+
+  --chart-1: oklch(0.58 0.12 218);
+  --chart-2: oklch(0.55 0.16 300);
+  --chart-3: oklch(0.58 0.13 255);
+  --chart-4: oklch(0.7 0.15 78);
+  --chart-5: oklch(0.6 0.18 15);
+
+  --sidebar: oklch(1 0 0 / 0.66);
+  --sidebar-foreground: oklch(0.28 0.03 258);
+  --sidebar-primary: oklch(0.55 0.115 218);
+  --sidebar-primary-foreground: oklch(0.99 0 0);
+  --sidebar-accent: oklch(0.55 0.115 218 / 0.1);
+  --sidebar-accent-foreground: oklch(0.26 0.03 258);
+  --sidebar-border: oklch(0.55 0.04 240 / 0.16);
+  --sidebar-ring: oklch(0.55 0.115 218 / 0.45);
+
+  /* glass / glow / backdrop primitives */
+  --glass-border: oklch(1 0 0 / 0.7);
+  --glass-sheen: oklch(1 0 0 / 0.65);
+  --glass-shadow: oklch(0.3 0.05 255 / 0.16);
+  --glow-1: oklch(0.55 0.115 218 / 0.18);
+  --glow-2: oklch(0.55 0.16 300 / 0.12);
+  --grid-line: oklch(0.55 0.04 240 / 0.09);
 
   /* fonts */
   --font-sans: var(--font-geist);
   --font-mono: var(--font-geist-mono);
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: oklch(0.165 0.028 259);
+  --foreground: oklch(0.95 0.012 250);
+
+  --card: oklch(0.25 0.032 259 / 0.55);
+  --card-foreground: oklch(0.96 0.01 250);
+  --popover: oklch(0.225 0.034 259 / 0.94);
+  --popover-foreground: oklch(0.96 0.01 250);
+
+  --primary: oklch(0.8 0.135 211);
+  --primary-foreground: oklch(0.18 0.032 258);
+  --secondary: oklch(0.31 0.035 259 / 0.6);
+  --secondary-foreground: oklch(0.95 0.012 250);
+  --muted: oklch(0.28 0.03 259 / 0.5);
+  --muted-foreground: oklch(0.74 0.022 250);
+  --accent: oklch(0.34 0.05 250 / 0.65);
+  --accent-foreground: oklch(0.98 0.005 250);
+  --destructive: oklch(0.68 0.2 22.216);
+  --border: oklch(0.68 0.05 220 / 0.16);
+  --input: oklch(0.68 0.05 220 / 0.2);
+  --ring: oklch(0.8 0.135 211 / 0.55);
+
+  --chart-1: oklch(0.8 0.135 211);
+  --chart-2: oklch(0.72 0.17 300);
+  --chart-3: oklch(0.72 0.14 255);
+  --chart-4: oklch(0.83 0.15 82);
+  --chart-5: oklch(0.72 0.18 18);
+
+  --sidebar: oklch(0.21 0.032 259 / 0.5);
+  --sidebar-foreground: oklch(0.93 0.014 250);
+  --sidebar-primary: oklch(0.8 0.135 211);
+  --sidebar-primary-foreground: oklch(0.18 0.032 258);
+  --sidebar-accent: oklch(0.8 0.135 211 / 0.12);
+  --sidebar-accent-foreground: oklch(0.97 0.01 250);
+  --sidebar-border: oklch(0.68 0.05 220 / 0.14);
+  --sidebar-ring: oklch(0.8 0.135 211 / 0.45);
+
+  --glass-border: oklch(1 0 0 / 0.09);
+  --glass-sheen: oklch(1 0 0 / 0.07);
+  --glass-shadow: oklch(0 0 0 / 0.55);
+  --glow-1: oklch(0.8 0.135 211 / 0.16);
+  --glow-2: oklch(0.6 0.19 300 / 0.16);
+  --grid-line: oklch(0.85 0.06 215 / 0.055);
 }
 
 @layer base {
@@ -132,12 +158,104 @@ These serve as the fallback; there is no separate default.css file. */
     @apply border-border outline-ring/50;
   }
 
-  body {
-    @apply bg-background text-foreground;
-    font-family: var(--font-sans), system-ui, sans-serif;
-  }
+  /* 底色挂在 html 上，body 保持透明，让氛围背景层（-z-10）可见。 */
   html {
     @apply font-sans;
+    background-color: var(--background);
+  }
+
+  body {
+    @apply text-foreground;
+    background-color: transparent;
+    font-family: var(--font-sans), system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* 弹层统一玻璃质感：半透明底 + 模糊 + 细亮边。 */
+  [data-slot="dialog-content"],
+  [data-slot="popover-content"],
+  [data-slot="dropdown-menu-content"],
+  [data-slot="select-content"],
+  [data-slot="sheet-content"],
+  [data-slot="tooltip-content"] {
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    backdrop-filter: blur(16px) saturate(150%);
+    border-color: var(--glass-border);
+    box-shadow:
+      inset 0 1px 0 0 var(--glass-sheen),
+      0 24px 48px -28px var(--glass-shadow);
+  }
+
+  /* 侧边栏玻璃底座（含移动端抽屉）。 */
+  [data-slot="sidebar-inner"] {
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    backdrop-filter: blur(22px) saturate(150%);
+    box-shadow: inset 0 1px 0 0 var(--glass-sheen);
+  }
+
+  /* 当前导航项：左侧霓虹指示条 + 描边，替代纯色块高亮。 */
+  [data-slot="sidebar-menu-button"][data-active="true"] {
+    position: relative;
+    box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--sidebar-primary) 24%, transparent);
+  }
+
+  [data-slot="sidebar-menu-button"][data-active="true"]::before {
+    content: "";
+    position: absolute;
+    top: 7px;
+    bottom: 7px;
+    left: 0;
+    width: 2px;
+    border-radius: 999px;
+    background: var(--sidebar-primary);
+    box-shadow: 0 0 12px var(--sidebar-primary);
+  }
+
+  [data-slot="sidebar-menu-button"][data-active="true"] svg {
+    color: var(--sidebar-primary);
+  }
+
+  [data-slot="sidebar-group-label"] {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+
+  /* 所有卡片统一：顶部倒角亮线 + hover 时青色描边，无需逐页改 class。 */
+  [data-slot="card"] {
+    position: relative;
+    transition:
+      background-color 200ms ease,
+      box-shadow 200ms ease;
+  }
+
+  [data-slot="card"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--glass-sheen), transparent);
+    opacity: 0.85;
+    pointer-events: none;
+  }
+
+  [data-slot="card"]:hover {
+    box-shadow:
+      0 0 0 1px color-mix(in oklch, var(--primary) 16%, transparent),
+      0 24px 48px -34px var(--glass-shadow);
+  }
+
+  /* 表头统一成等宽小字，数据表格一眼就是「仪表读数」。 */
+  [data-slot="table-head"] {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
   }
 }
 
@@ -280,5 +398,148 @@ html {
   [data-print-root] [data-print-paper] * {
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
+  }
+}
+
+/* ── Command-deck surfaces ───────────────────────────────────────────────────
+ * 玻璃质感面板、HUD 标签、耀光描边。只做视觉，不改布局语义。
+ * ------------------------------------------------------------------------- */
+@layer utilities {
+  .glass-panel {
+    background-color: color-mix(in oklch, var(--card) 88%, transparent);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      inset 0 1px 0 0 var(--glass-sheen),
+      0 28px 60px -40px var(--glass-shadow);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    backdrop-filter: blur(18px) saturate(145%);
+  }
+
+  .glass-slab {
+    background-color: var(--sidebar);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    backdrop-filter: blur(20px) saturate(150%);
+  }
+
+  /* 顶部一条渐变亮线，模拟机箱倒角反光。 */
+  .glass-edge::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--glass-sheen), transparent);
+    pointer-events: none;
+  }
+
+  .mono-label {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+
+  .glow-ring {
+    box-shadow:
+      inset 0 0 0 1px color-mix(in oklch, var(--ring) 55%, transparent),
+      0 0 24px -8px var(--glow-1);
+  }
+
+  .glow-text {
+    text-shadow: 0 0 18px var(--glow-1);
+  }
+
+  .grid-veil {
+    background-image:
+      linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+    background-size: 56px 56px;
+  }
+
+  .animate-grid-drift {
+    animation: grid-drift 42s linear infinite;
+  }
+
+  .animate-aura {
+    animation: aura-drift 26s ease-in-out infinite alternate;
+  }
+
+  .animate-radar {
+    animation: radar-sweep 9s linear infinite;
+  }
+
+  .animate-rise {
+    animation: rise-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .animate-sheen {
+    animation: sheen-sweep 7s ease-in-out infinite;
+  }
+}
+
+@keyframes grid-drift {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 56px 56px;
+  }
+}
+
+@keyframes aura-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translate3d(3%, -4%, 0) scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-3%, 3%, 0) scale(1.04);
+    opacity: 0.9;
+  }
+}
+
+@keyframes radar-sweep {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sheen-sweep {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* 动效偏好为「减少」时全部关掉，静态下依然成立。 */
+@media (prefers-reduced-motion: reduce) {
+  .animate-grid-drift,
+  .animate-aura,
+  .animate-radar,
+  .animate-rise,
+  .animate-sheen {
+    animation: none !important;
   }
 }

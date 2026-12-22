@@ -43,6 +43,14 @@ export const THEME_PRESET_OPTIONS = [
       dark: "oklch(0.64 0.17 36.44)",
     },
   },
+  {
+    label: "Black Star",
+    value: "black-star",
+    primary: {
+      light: "oklch(0.84 0.13 208)",
+      dark: "oklch(0.84 0.13 208)",
+    },
+  },
 ] as const;
 
 export const THEME_PRESET_VALUES = THEME_PRESET_OPTIONS.map((p) => p.value);

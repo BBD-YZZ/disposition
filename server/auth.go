@@ -18,6 +18,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/BBD-YZZ/disposition/db"
 )
 
 const (
@@ -42,6 +44,13 @@ const (
 	// ErrPasswordTooLong，提前挡掉好过让用户收到一句含义不明的「密码加密失败」。
 	minPasswordRunes = 8
 	maxPasswordBytes = 72
+
+	// 管理员用户名：默认 disposition，可在设置里改成任意合法账号名。
+	// 用户名不参与 JWT 签名（subject 固定），改名不会让已签发的会话失效。
+	authUsernameKey      = "auth.username"
+	defaultAdminUsername = "disposition"
+	minUsernameRunes     = 3
+	maxUsernameRunes     = 32
 )
 
 // 登录限速参数。系统只有一个固定管理员账号，暴力破解是登录接口唯一现实的威胁：
@@ -75,6 +84,38 @@ func validatePassword(pw string) string {
 		return fmt.Sprintf("密码长度不能超过 %d 字节", maxPasswordBytes)
 	}
 	return ""
+}
+
+// validateUsername 限制账号名可用字符，避免出现难以在登录页输入的名字。
+func validateUsername(name string) string {
+	n := utf8.RuneCountInString(name)
+	if n < minUsernameRunes {
+		return fmt.Sprintf("用户名长度至少 %d 位", minUsernameRunes)
+	}
+	if n > maxUsernameRunes {
+		return fmt.Sprintf("用户名长度不能超过 %d 位", maxUsernameRunes)
+	}
+	for _, r := range name {
+		ok := r == '_' || r == '-' || r == '.' ||
+			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if !ok {
+			return "用户名只能包含字母、数字、下划线、中划线和点"
+		}
+	}
+	return ""
+}
+
+// adminUsername 返回当前管理员用户名；未设置或读取失败时回落默认值。
+func (s *Server) adminUsername(pg *db.DB) (string, error) {
+	name, ok, err := pg.GetSetting(authUsernameKey)
+	if err != nil {
+		return "", err
+	}
+	name = strings.TrimSpace(name)
+	if !ok || name == "" {
+		return defaultAdminUsername, nil
+	}
+	return name, nil
 }
 
 // loadOrCreateJWTKey reads the 32-byte signing key from keyDir/jwt.key. keyDir is
@@ -555,7 +596,77 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setAuthCookies(w, r, tok)
-	writeJSON(w, 200, map[string]any{"ok": true, "token": tok})
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// GET /api/auth/me — 返回当前登录身份，供前端展示账号名。该路由落在
+// /api/auth/* 前缀下（requireAuth 豁免），因此在这里自行校验 token。
+func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
+	if !verifyJWT(extractToken(r), s.jwtKeySnapshot()) {
+		writeErr(w, 401, "未授权")
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	name, err := s.adminUsername(pg)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"username": name, "initialized": true})
+}
+
+// POST /api/auth/change-username — 修改管理员用户名。需要当前密码确认身份。
+func (s *Server) authChangeUsername(w http.ResponseWriter, r *http.Request) {
+	s.authChangeMu.Lock()
+	defer s.authChangeMu.Unlock()
+
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	if !sameOriginRequest(r) {
+		writeErr(w, 403, "跨站请求被拒绝")
+		return
+	}
+	if !verifyJWT(extractToken(r), s.jwtKeySnapshot()) {
+		writeErr(w, 401, "未授权")
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, 400, "请求格式错误")
+		return
+	}
+	name := strings.TrimSpace(req.Username)
+	if msg := validateUsername(name); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	hash, ok, err := pg.GetSetting(authPassKey)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if !ok || hash == "" {
+		writeErr(w, 403, "密码未初始化，请先设置密码")
+		return
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
+		writeErr(w, 401, "当前密码错误")
+		return
+	}
+	if err := pg.SetSetting(authUsernameKey, name); err != nil {
+		writeErr(w, 500, "保存失败: "+err.Error())
+		return
+	}
+	// 用户名不参与 JWT 签名，会话无需刷新。
+	writeJSON(w, 200, map[string]any{"ok": true, "username": name})
 }
 
 // POST /api/auth/logout — clears the session cookies. Cookie-only sessions cannot
@@ -659,7 +770,14 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 429, fmt.Sprintf("登录失败次数过多，请 %d 秒后再试", secs))
 		return
 	}
-	if req.Username != "disposition" {
+	// 用户名可自定义（默认 disposition）。大小写不敏感，避免移动端自动首字母大写
+	// 导致明明输对却登录失败。
+	wantUser, err := s.adminUsername(pg)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(req.Username), wantUser) {
 		s.recordLoginFailure(ip)
 		writeErr(w, 401, "用户名或密码错误")
 		return
