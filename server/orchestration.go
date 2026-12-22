@@ -812,19 +812,27 @@ func reporterPromptNeedsTemplateUpgrade(prompt string) bool {
 func reporterPromptHashNeedsTemplateUpgrade(hash string) bool {
 	switch hash {
 	case "b1ab0800d8137a0476f02d6e2b7e5380133b62f060096ad52dc412769af152c9", // 旧版默认交付规范
+		"1f645f45699803a7ebd663d7be8618fcba337af8cc7c64ea41cfaabf80890e36", // 同上，品牌名统一为 Disposition 后的旧版默认交付规范
 		"8b3000d01b7f8bdee0a4b1f4fcee3beb8350744d10144c5c2669090acffd83ed", // 补回攻击链章节的默认值
+		"937cf3794340de885f5a646ce43bf9c9ecc4c0c7c94d9acf84a815ccacce7df7", // 同上，品牌名统一为 Disposition 后的补回攻击链章节默认值
 		"8f8e5a14828823f4b3ca6f255ed0a8775787bb31d08c5cb2c5576222ad2a81bd", // 旧版固定五节模板
 		"169a228581af77e71037a37fb350013c6e5d9d7e3ffa80fd5ff1d2cbec2618c4", // 精简标题与树形攻击链默认值
+		"38bd1d2a4d5636efede534f679c111aeb04cdc82f55b2f29210944a48d0ef011", // 同上，品牌名统一后的精简标题与树形攻击链默认值
 		"66b2c31047b3b2ad974673d5cbf4462e4be4f0274b455876b5f51a5131bd151d", // 已知旧版改写标题与限制规则
 		"3f39e940b17ac4ac44ce9149863c0714d9ea7c84c3f3fa7c0fd65034f07629de", // 上一版内置 Reporter 默认提示词
 		"dde76414b475c7d51011383357e2b4709bcfa1a1454fa39c926f0812becf2256", // 固定五节默认提示词
 		"fa49ee7b606d0bdc5d12c4432b522fb07e7a4d7599286bd2acdffe32ff462a73", // 上一版固定模板默认提示词
 		"3103d7d553a88859aa582e8c9841cfbcd151caa03684d0746b9b0e2a3c0ffd6d", // 上一版五节简版默认提示词
+		"4c559d4a848aa931dec8b065dc82fa93402872793bdffa5a45124c34d54ea17f", // 同上，品牌名统一后的五节简版默认提示词
 		"c5fdbe6a4069cafda38f2c26b560c11faea0186f7554cfe472c26330950fc43f", // v10 固定报告默认提示词
+		"984bbd719f8c0f0a82540198af2a5b6de7e9779ce717f86fd185cb3ddfeadf0b", // 同上，品牌名统一后的 v10 固定报告默认提示词
 		"5d1f0391ca434e3d7f3649bea87f934c639ef8f80eb9b77d26858174519e5944", // v10 加入事实边界后的默认提示词
 		"8e639fbad0e554fe409bc34dc1c329992d7fb38e5f4fe8d61614a1e2c8f75138", // v11 精简事实边界提示词
+		"d1869fd02f93294d3bce28b3e900b17e2fe664b146cd6c4f34c5cd7d4b1aeed0", // 同上，品牌名统一后的 v11 精简事实边界提示词
 		"c6c12f63c6c24062529222027333d59f49ff34e0e18ab464589d31f7b955e813", // v13 默认交付报告提示词
+		"94ac3ba479796bb6a0b6918ee1faada7ed553d228467034c6c2c34ef097b40f5", // 同上，品牌名统一后的 v13 默认交付报告提示词
 		"1b97167790b635b784598e7ff380ded5d798843156d9f299fd2db572a2ac53bd", // v14 默认交付报告提示词
+		"8cd2aa334b3ee15f9c576e31d25d5ef3c692046c4632b93b6ca04232a0300e8d", // 同上，品牌名统一后的 v14 默认交付报告提示词
 		"5a4985c0a7839ed1a9602d2bfa26342fbce264c0608a46d081ea467904ccbf3e", // v15 默认交付报告提示词
 		"92150e16f0ec293e597f4b5b0631ac1793a5515d93fb614c1449f2c79cae53df", // 当前版重复说明提示词
 		"786d3a6b59b52c4d998398d297f41091d2db0187d2f47f21c3f531e9ec5489c2", // v17 事实整理提示词
