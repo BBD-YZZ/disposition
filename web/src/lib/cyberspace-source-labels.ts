@@ -1,0 +1,15 @@
+export const cyberspaceSourceLabels: Record<string, string> = {
+  chaos: "ProjectDiscovery Chaos",
+  dns: "DNS 解析",
+  fofa: "FOFA",
+  hunter_how: "hunter.how",
+  hunter_qax: "奇安信鹰图",
+  quake_360: "360 Quake",
+  securitytrails: "SecurityTrails",
+  shodan: "Shodan",
+  task_egress: "任务网络出口拦截",
+  task_human_approval: "人工确认的服务",
+  task_member_approval: "人工确认的服务",
+  virustotal: "VirusTotal",
+  zoomeye: "ZoomEye",
+};

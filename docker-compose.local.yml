@@ -1,0 +1,12 @@
+services:
+  disposition:
+    image: disposition-dev:${DISPOSITION_VERSION:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        DISPOSITION_VERSION: ${DISPOSITION_VERSION:-dev}
+    environment:
+      DISPOSITION_ZAP_ENABLED: ${DISPOSITION_ZAP_ENABLED:-true}
+      DISPOSITION_BUNDLED_MCP_DEFAULTS: ${DISPOSITION_BUNDLED_MCP_DEFAULTS:-true}
+      DISPOSITION_REPORT_EVAL_ENABLED: ${DISPOSITION_REPORT_EVAL_ENABLED:-false}
