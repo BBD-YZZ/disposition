@@ -255,9 +255,9 @@ function applyDslSuggestion(text: string, s: DslSuggestion): { text: string; cur
 }
 
 const KIND_STYLE: Record<string, string> = {
-  field: "text-blue-500 dark:text-blue-400",
-  operator: "text-amber-500 dark:text-amber-400",
-  logic: "text-emerald-500 dark:text-emerald-400",
+  field: "text-[var(--signal-trace)]",
+  operator: "text-[var(--signal-warn)]",
+  logic: "text-[var(--signal-ok)]",
 };
 
 // AssetDslSearch is the shared DSL search box: a monospace input with a
@@ -374,7 +374,7 @@ export function AssetDslSearch({
         )}
       </div>
       {query.trim() && !open && (
-        <p className="pl-1 text-[11px] text-muted-foreground">
+        <p className="pl-1 text-[12.5px] text-muted-foreground">
           {loading ? "搜索中…" : error ? <span className="text-destructive">{error}</span> : `找到 ${count ?? 0} 条`}
         </p>
       )}

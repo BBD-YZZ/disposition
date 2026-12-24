@@ -46,12 +46,14 @@ interface NavItemProps {
   readonly isItemActive: (item: NavMainItem) => boolean;
   readonly isSubItemActive: (url: string) => boolean;
   readonly isSubmenuOpen: (item: NavMainParentItem) => boolean;
+  readonly capsule: boolean;
 }
 
 interface NavLinkItemProps {
   readonly item: NavMainLinkItem;
   readonly isActive: boolean;
   readonly showIconFallback: boolean;
+  readonly capsule: boolean;
 }
 
 interface NavLinkIconProps {
@@ -70,11 +72,15 @@ interface NavCollapsibleItemProps {
   readonly isActive: boolean;
   readonly defaultOpen: boolean;
   readonly isSubItemActive: (url: string) => boolean;
+  readonly capsule: boolean;
 }
+
+/** 胶囊接管当前项底色，按钮自身就不再铺底，避免两层叠色。 */
+const CAPSULE_TRANSPARENT = { "--sidebar-accent": "transparent" } as React.CSSProperties;
 
 function CollapsedIconFallback({ title }: { title: string }) {
   return (
-    <span className="flex size-4 shrink-0 items-center justify-center rounded-xs font-medium text-[10px] outline">
+    <span className="flex size-4 shrink-0 items-center justify-center rounded-xs font-medium text-[12px] outline">
       {title.slice(0, 1)}
     </span>
   );
@@ -86,6 +92,7 @@ function hasSubItems(item: NavMainItem): item is NavMainParentItem {
 
 export function NavMain({ items }: NavMainProps) {
   const rawPath = usePathname();
+  const { state, isMobile } = useSidebar();
   // 路由段含中文，pathname 可能是百分号编码，解码后再与导航 url 比较，保证高亮命中。
   const path = (() => {
     try {
@@ -94,30 +101,156 @@ export function NavMain({ items }: NavMainProps) {
       return rawPath;
     }
   })();
+  // 静态导出后的路由可能带结尾斜杠（/function/assets/），
+  // 导航数据里没有，比较前统一去掉，否则高亮和胶囊整页失效。
+  const trim = (value: string) => value.replace(/\/+$/, "") || "/";
+  const here = trim(path);
+  const hit = (url: string) => {
+    const target = trim(url);
+    return here === target || here.startsWith(target + "/");
+  };
+  const showCapsule = state === "expanded" && !isMobile;
+
+  // 路由前缀会让父子条目同时命中（/system/intercept 是 /system/intercept/assets 的前缀），
+  // 只保留最长命中的那一条，否则高亮与胶囊会落在父级上。
+  const bestUrl = (() => {
+    const urls = items.flatMap((group) =>
+      group.items.flatMap((item) => (hasSubItems(item) ? item.subItems.map((sub) => sub.url) : [item.url])),
+    );
+    return urls.filter(hit).sort((a, b) => trim(b).length - trim(a).length)[0] ?? null;
+  })();
 
   const isItemActive = (item: NavMainItem) => {
     if (hasSubItems(item)) {
-      return item.subItems.some((sub) => path.startsWith(sub.url));
+      return item.subItems.some((sub) => trim(sub.url) === bestUrl);
     }
 
-    return path === item.url;
+    return trim(item.url) === bestUrl;
   };
 
   const isSubItemActive = (url: string) => {
-    return path === url;
+    return trim(url) === bestUrl;
   };
 
   const isSubmenuOpen = (item: NavMainParentItem) => {
-    return item.subItems.some((sub) => path.startsWith(sub.url));
+    return item.subItems.some((sub) => hit(sub.url));
   };
 
+  // 当前项胶囊：量出活动行的位置，切换时用 Web Animations 滑过去，
+  // 途中沿移动方向拉长，落位带一点弹性回弹。
+  const menuRef = React.useRef<HTMLDivElement | null>(null);
+  const capsuleRef = React.useRef<HTMLSpanElement | null>(null);
+  const lastTop = React.useRef<number | null>(null);
+  const [capsule, setCapsule] = React.useState<{
+    top: number;
+    left: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  React.useLayoutEffect(() => {
+    if (!showCapsule) {
+      setCapsule(null);
+      lastTop.current = null;
+      return;
+    }
+    const box = menuRef.current;
+    if (!box) return;
+    let frame = 0;
+    const measure = () => {
+      const active = box.querySelector<HTMLElement>(
+        '[data-slot="sidebar-menu-button"][data-active="true"]',
+      );
+      // 路由切换的瞬间可能还量不到活动行，先保持原位等下一帧或 DOM 变更，
+      // 不要直接置空，否则胶囊会在换页时凭空消失。
+      if (!active) return;
+      const boxRect = box.getBoundingClientRect();
+      const rect = active.getBoundingClientRect();
+      // 横向也跟随活动行，胶囊宽度与悬停底色完全对齐（菜单列表有内边距）。
+      const next = {
+        top: rect.top - boxRect.top,
+        left: rect.left - boxRect.left,
+        width: rect.width,
+        height: rect.height,
+      };
+      setCapsule((prev) =>
+        prev &&
+        Math.abs(prev.top - next.top) < 0.5 &&
+        Math.abs(prev.left - next.left) < 0.5 &&
+        Math.abs(prev.width - next.width) < 0.5 &&
+        Math.abs(prev.height - next.height) < 0.5
+          ? prev
+          : next,
+      );
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        measure();
+        frame = requestAnimationFrame(measure);
+      });
+    };
+    schedule();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(box);
+    // 活动项由 data-active 驱动，属性一变就重量，覆盖换页/展开子菜单的情况。
+    const mutations = new MutationObserver(schedule);
+    mutations.observe(box, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-active", "class"],
+    });
+    window.addEventListener("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      mutations.disconnect();
+      window.removeEventListener("resize", schedule);
+    };
+  }, [path, showCapsule, items]);
+
+  React.useEffect(() => {
+    const cap = capsuleRef.current;
+    if (!cap || !capsule) return;
+    const from = lastTop.current;
+    lastTop.current = capsule.top;
+    if (from === null || from === capsule.top) return;
+    const distance = Math.abs(capsule.top - from);
+    const stretch = 1 + Math.min(distance / 240, 0.28);
+    const x = capsule.left;
+    cap.animate(
+      [
+        { transform: `translate3d(${x}px, ${from}px, 0) scaleY(1)` },
+        {
+          transform: `translate3d(${x}px, ${(from + capsule.top) / 2}px, 0) scaleY(${stretch.toFixed(3)})`,
+          offset: 0.55,
+        },
+        { transform: `translate3d(${x}px, ${capsule.top}px, 0) scaleY(1)` },
+      ],
+      { duration: 420, easing: "cubic-bezier(0.32, 0.92, 0.28, 1.16)" },
+    );
+  }, [capsule]);
+
   return (
-    <>
+    <div ref={menuRef} className="relative">
+      {showCapsule && capsule && (
+        <span
+          ref={capsuleRef}
+          aria-hidden
+          className="nav-capsule"
+          style={{
+            left: 0,
+            width: capsule.width,
+            height: capsule.height,
+            transform: `translate3d(${capsule.left}px, ${capsule.top}px, 0)`,
+          }}
+        />
+      )}
       {items.map((group) => (
         <SidebarGroup key={group.id}>
           {group.label && (
             <SidebarGroupLabel className="group-data-[collapsible=icon]:pointer-events-none">
-              {group.label}
+              <span>{group.label}</span>
             </SidebarGroupLabel>
           )}
           <SidebarGroupContent>
@@ -129,22 +262,30 @@ export function NavMain({ items }: NavMainProps) {
                   isItemActive={isItemActive}
                   isSubItemActive={isSubItemActive}
                   isSubmenuOpen={isSubmenuOpen}
+                  capsule={showCapsule}
                 />
               ))}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
       ))}
-    </>
+    </div>
   );
 }
 
-function NavItem({ item, isItemActive, isSubItemActive, isSubmenuOpen }: NavItemProps) {
+function NavItem({ item, isItemActive, isSubItemActive, isSubmenuOpen, capsule }: NavItemProps) {
   const { state, isMobile } = useSidebar();
   const isCollapsedDesktop = state === "collapsed" && !isMobile;
 
   if (!hasSubItems(item)) {
-    return <NavLinkItem item={item} isActive={isItemActive(item)} showIconFallback={isCollapsedDesktop} />;
+    return (
+      <NavLinkItem
+        item={item}
+        isActive={isItemActive(item)}
+        showIconFallback={isCollapsedDesktop}
+        capsule={capsule}
+      />
+    );
   }
 
   if (isCollapsedDesktop) {
@@ -157,6 +298,7 @@ function NavItem({ item, isItemActive, isSubItemActive, isSubmenuOpen }: NavItem
       isActive={isItemActive(item)}
       defaultOpen={isSubmenuOpen(item)}
       isSubItemActive={isSubItemActive}
+      capsule={capsule}
     />
   );
 }
@@ -179,16 +321,22 @@ function InterceptPendingBadge() {
   }, []);
   if (count === 0) return null;
   return (
-    <SidebarMenuBadge className="flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-semibold leading-none text-white shadow-sm ring-1 ring-amber-400/40">
+    <SidebarMenuBadge className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1 font-medium text-[12.5px] text-primary-foreground leading-none">
       {count > 99 ? "99+" : count}
     </SidebarMenuBadge>
   );
 }
 
-function NavLinkItem({ item, isActive, showIconFallback }: NavLinkItemProps) {
+function NavLinkItem({ item, isActive, showIconFallback, capsule }: NavLinkItemProps) {
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton asChild aria-disabled={item.disabled} tooltip={item.title} isActive={isActive}>
+      <SidebarMenuButton
+        asChild
+        aria-disabled={item.disabled}
+        tooltip={item.title}
+        isActive={isActive}
+        style={capsule && isActive ? CAPSULE_TRANSPARENT : undefined}
+      >
         <Link
           prefetch={false}
           href={item.url}
@@ -259,14 +407,19 @@ function NavDropdownItem({ item, isActive, isSubItemActive }: NavDropdownItemPro
   );
 }
 
-function NavCollapsibleItem({ item, isActive, defaultOpen, isSubItemActive }: NavCollapsibleItemProps) {
+function NavCollapsibleItem({ item, isActive, defaultOpen, isSubItemActive, capsule }: NavCollapsibleItemProps) {
   const Icon = item.icon;
 
   return (
     <Collapsible asChild defaultOpen={defaultOpen} className="group/collapsible">
       <SidebarMenuItem>
         <CollapsibleTrigger asChild>
-          <SidebarMenuButton tooltip={item.title} isActive={isActive} disabled={item.disabled}>
+          <SidebarMenuButton
+            tooltip={item.title}
+            isActive={isActive}
+            disabled={item.disabled}
+            style={capsule && isActive ? CAPSULE_TRANSPARENT : undefined}
+          >
             {Icon && <Icon />}
             <span>{item.title}</span>
             <ChevronRight className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
@@ -314,13 +467,12 @@ function NavItemBadge({ badge }: { badge?: NavBadge }) {
   return (
     <SidebarMenuBadge
       className={cn(
-        "rounded-sm border capitalize",
-        badge === "new" &&
-          "border-green-600 text-green-600 peer-hover/menu-button:text-green-600 peer-data-active/menu-button:text-green-600",
-        badge === "soon" && "border-muted-foreground text-muted-foreground",
+        "rounded-full px-1.5 font-medium text-[12.5px]",
+        badge === "new" && "bg-primary/10 text-primary",
+        badge === "soon" && "bg-muted text-muted-foreground",
       )}
     >
-      {badge}
+      {badge === "new" ? "新" : "待定"}
     </SidebarMenuBadge>
   );
 }

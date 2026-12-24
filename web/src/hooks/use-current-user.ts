@@ -11,10 +11,10 @@ const FALLBACK: CurrentUser = {
   username: "disposition",
   email: "",
   avatar: "",
-  role: "operator",
+  role: "admin",
 };
 
-// 当前账号信息：登录态来自标记 cookie，用户名从 /api/auth/me 取（可自定义）。
+// 当前账号信息：登录态来自标记 cookie，用户名与角色从 /api/auth/me 取。
 export function useCurrentUser(): CurrentUser {
   const [user, setUser] = useState<CurrentUser>(FALLBACK);
 
@@ -27,7 +27,7 @@ export function useCurrentUser(): CurrentUser {
       .me()
       .then((me) => {
         if (!alive || !me?.username) return;
-        setUser({ ...u, name: me.username, username: me.username });
+        setUser({ ...u, name: me.username, username: me.username, role: me.role || u.role });
       })
       .catch(() => {
         /* 取不到就沿用默认展示名 */

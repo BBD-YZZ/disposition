@@ -1,10 +1,9 @@
-"use client";
+﻿"use client";
 
 import * as React from "react";
 import { toast } from "sonner";
-import { PlayIcon, PlusIcon, RotateCcwIcon, SaveIcon, SearchIcon, Trash2Icon } from "lucide-react";
+import { ChevronRightIcon, PlayIcon, PlusIcon, RotateCcwIcon, SaveIcon, SearchIcon, Trash2Icon } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,13 +18,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Sheet,
@@ -34,7 +26,9 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Deck, DeckCell, DeckGrid, PageHeader, Signal, Toolbar } from "@/components/instrument";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import type { Agent, Tool } from "@/lib/types";
 
 // Traffic tools are host tools gated by the global 流量捕获 switch: bindable, but
@@ -200,12 +194,12 @@ function ToolEditor({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4">
         {trafficGated && (
-          <div className="border-amber-500/40 bg-amber-500/10 text-muted-foreground rounded-md border px-3 py-2 text-xs">
+          <div className="border-b border-border/60 pb-2 text-[12.5px] text-[var(--signal-warn)]">
             该工具依赖<b>流量捕获</b>。请先在「系统配置」开启流量捕获，才能绑定给 Agent 并启用。
           </div>
         )}
         {/* binding + switch */}
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-border/60 pb-3">
           <div className="grid gap-1.5">
             <Label className="text-muted-foreground text-xs">绑定 Agent（决定该工具给哪些 Agent）</Label>
             <div className="flex flex-wrap gap-3">
@@ -243,56 +237,58 @@ function ToolEditor({
         </div>
 
         {/* params */}
-        <div className="grid gap-2">
-          <Label className="text-muted-foreground text-xs">
-            参数（名称 / 类型 / 必填只读；描述与默认值可改）
-          </Label>
-          {rows.length === 0 && <span className="text-muted-foreground text-xs">（无参数）</span>}
-          {rows.map((r, i) => (
-            <div
-              key={(r.parentKey ?? "") + "." + r.name}
-              className={r.parentKey
-                ? "border-l-2 border-muted ml-3 pl-3 grid gap-2 py-2"
-                : "grid gap-2 rounded-md border p-3"
-              }
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                {r.parentKey && <span className="text-muted-foreground font-mono text-[10px]">↳</span>}
-                <span className="font-mono text-sm">{r.name}</span>
-                <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-                  {r.type || "?"}
-                </Badge>
-                {r.required && (
-                  <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-                    必填
-                  </Badge>
-                )}
-                {r.parentKey && (
-                  <span className="text-muted-foreground text-[10px]">items 子字段</span>
-                )}
-              </div>
-              <div className="grid gap-2">
-                <div className="grid gap-1">
-                  <Label className="text-muted-foreground text-[11px]">描述</Label>
-                  <Input
-                    className="text-xs"
-                    value={r.description}
-                    onChange={(e) => setRow(i, { description: e.target.value })}
-                  />
+        <div>
+          <div className="flex flex-wrap items-center gap-2 border-border/60 border-b pb-2">
+            <span className="font-medium text-[12.5px] text-foreground/85">参数</span>
+            <span className="tech text-[12px] text-muted-foreground">
+              参数（名称 / 类型 / 必填只读；描述与默认值可改）
+            </span>
+          </div>
+          {rows.length === 0 && <span className="block py-2 text-[12.5px] text-muted-foreground">（无参数）</span>}
+          <div className="divide-y divide-border/50">
+            {rows.map((r, i) => (
+              <div
+                key={(r.parentKey ?? "") + "." + r.name}
+                className={cn("grid gap-2 py-2.5", r.parentKey && "ml-3 border-border/50 border-l pl-3")}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  {r.parentKey && <span className="tech text-[12px] text-muted-foreground">↳</span>}
+                  <span className="font-mono text-[13px]">{r.name}</span>
+                  <span className="tech border border-border/60 px-1.5 text-[12px] text-muted-foreground">
+                    {r.type || "?"}
+                  </span>
+                  {r.required && (
+                    <span className="tech border border-border/60 px-1.5 text-[12px] text-muted-foreground">
+                      必填
+                    </span>
+                  )}
+                  {r.parentKey && (
+                    <span className="text-[12px] text-muted-foreground">items 子字段</span>
+                  )}
                 </div>
-                <div className="grid gap-1">
-                  <Label className="text-muted-foreground text-[11px]">默认值</Label>
-                  <Input
-                    className="text-xs"
-                    placeholder={r.scalar ? "（空=无默认）" : "仅标量支持"}
-                    disabled={!r.scalar}
-                    value={r.defaultStr}
-                    onChange={(e) => setRow(i, { defaultStr: e.target.value })}
-                  />
+                <div className="grid gap-2">
+                  <div className="grid gap-1">
+                    <Label className="text-muted-foreground text-[12.5px]">描述</Label>
+                    <Input
+                      className="text-xs"
+                      value={r.description}
+                      onChange={(e) => setRow(i, { description: e.target.value })}
+                    />
+                  </div>
+                  <div className="grid gap-1">
+                    <Label className="text-muted-foreground text-[12.5px]">默认值</Label>
+                    <Input
+                      className="text-xs"
+                      placeholder={r.scalar ? "（空=无默认）" : "仅标量支持"}
+                      disabled={!r.scalar}
+                      value={r.defaultStr}
+                      onChange={(e) => setRow(i, { defaultStr: e.target.value })}
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       </div>
 
@@ -309,57 +305,77 @@ function ToolEditor({
   );
 }
 
-// ToolGridCard is one clickable tile in the catalog grid.
-function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
+// 表格网格：名称 / 绑定 / 调用 / 展开，表头与数据行共用一份列宽。
+const TOOL_COLS = "grid-cols-[minmax(0,3fr)_minmax(0,1.6fr)_3.5rem_1.75rem]";
+
+// ToolRow is one roster line in the catalog: clicking opens the tool's editor.
+function ToolRow({ tool, onClick }: { tool: Tool; onClick: () => void }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="hover:border-primary/50 hover:bg-muted/40 focus-visible:ring-ring flex flex-col gap-2 rounded-lg border p-4 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
+      className={cn(
+        "group grid w-full items-center gap-3 px-3 py-2 text-left transition-colors",
+        "hover:bg-foreground/[0.03] focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+        TOOL_COLS,
+      )}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-sm font-medium">{tool.key}</span>
-        {tool.system ? (
-          <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-            系统
-          </Badge>
-        ) : (
-          <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-            自定义·{tool.kind}
-          </Badge>
-        )}
-        {tool.deferred && (
-          <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-            deferred
-          </Badge>
-        )}
-        {!tool.enabled && (
-          <Badge variant="outline" className="text-destructive px-1.5 py-0 text-[10px]">
-            已停用
-          </Badge>
-        )}
-        <Badge
-          variant="secondary"
-          className="ml-auto px-1.5 py-0 text-[10px] tabular-nums"
-          title={`累计调用 ${tool.calls ?? 0} 次`}
-        >
-          调用 {tool.calls ?? 0}
-        </Badge>
-      </div>
-      <p className="text-muted-foreground line-clamp-1 h-4 text-xs">
-        {tool.description || "（无描述）"}
-      </p>
-      <div className="mt-auto flex flex-wrap gap-1 pt-1">
+      <span className="min-w-0">
+        <span className="flex items-center gap-1.5">
+          <span className="truncate font-mono font-medium text-[13px]">{tool.key}</span>
+          {tool.system ? null : (
+            <span className="tech shrink-0 text-[12px] text-muted-foreground">自定义·{tool.kind}</span>
+          )}
+          {tool.deferred && <span className="mono-label text-[12px]">延迟执行</span>}
+          {tool.enabled ? null : (
+            <span className="tech shrink-0 text-[12px]" style={{ color: "var(--signal-bad)" }}>
+              已停用
+            </span>
+          )}
+        </span>
+        <span className="mt-0.5 line-clamp-1 text-[12.5px] text-muted-foreground">
+          {tool.description || "（无描述）"}
+        </span>
+      </span>
+      <span className="flex min-w-0 flex-wrap items-center gap-1">
         {tool.agents.length === 0 && (
-          <span className="text-muted-foreground text-[10px]">（未绑定 Agent）</span>
+          <span className="text-[12px] text-muted-foreground">（未绑定 Agent）</span>
         )}
         {tool.agents.map((a) => (
-          <Badge key={a} variant="outline" className="px-1.5 py-0 text-[10px]">
+          <span key={a} className="tech max-w-[7rem] truncate rounded-[3px] bg-foreground/[0.05] px-1 text-[12px] text-muted-foreground">
             {a}
-          </Badge>
+          </span>
         ))}
-      </div>
+      </span>
+      <span
+        className="tech text-right text-[12.5px] text-muted-foreground tabular-nums"
+        title={`累计调用 ${tool.calls ?? 0} 次`}
+      >
+        {tool.calls ?? 0}
+      </span>
+      <ChevronRightIcon className="size-3.5 text-muted-foreground/40 transition-colors group-hover:text-primary" />
     </button>
+  );
+}
+
+// ToolTable 是目录母板：一行一块，表头只用发丝线分隔，没有逐行的外框。
+function ToolTable({ tools, onOpen }: { tools: Tool[]; onOpen: (t: Tool) => void }) {
+  return (
+    <div className="overflow-x-auto border border-border/65">
+      <div className="min-w-[46rem]">
+        <div className={cn("grid items-center gap-3 border-border/60 border-b bg-card/40 px-3 py-1.5", TOOL_COLS)}>
+          <span className="mono-label text-[12px]">工具</span>
+          <span className="mono-label text-[12px]">智能体</span>
+          <span className="mono-label text-right text-[12px]">调用</span>
+          <span />
+        </div>
+        <div className="divide-y divide-border/50">
+          {tools.map((t) => (
+            <ToolRow key={t.key} tool={t} onClick={() => onOpen(t)} />
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -398,15 +414,45 @@ export default function ToolsPage() {
   // clicking a built-in tool opens the binding drawer; a custom tool opens its full editor.
   const openTool = (t: Tool) => (t.system ? setSelectedKey(t.key) : setCustomEdit(t));
 
+  const enabledCount = tools.filter((t) => t.enabled).length;
+  const totalCalls = tools.reduce((n, t) => n + (t.calls ?? 0), 0);
+
   return (
-    <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">工具</h1>
-          <p className="text-muted-foreground text-sm">系统工具的描述/绑定，以及自定义工具(command/script/http)</p>
-        </div>
-        <div className="relative w-64">
-          <SearchIcon className="text-muted-foreground absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2" />
+    <div className="flex flex-1 flex-col gap-5">
+      <PageHeader
+        index="12"
+        channel="TOOLS / REGISTRY"
+        title="内置工具"
+        subtitle="系统工具的描述/绑定，以及自定义工具(command/script/http)"
+        meta={
+          <>
+            <Signal tone="ok" label="工具库在线" pulse={false} />
+            <span className="tech text-[12px] text-muted-foreground tabular-nums">共 {tools.length} 个</span>
+          </>
+        }
+        actions={
+          <Button size="sm" onClick={() => setCustomEdit("new")}>
+            <PlusIcon /> 新建工具
+          </Button>
+        }
+      />
+
+      <DeckGrid cols={4}>
+        <DeckCell label="总数" value={tools.length} unit="个" hint="目录内全部工具" tone="primary" />
+        <DeckCell label="内置" value={allSystemCount} unit="个" hint="内置，等待后端 seed" tone="trace" />
+        <DeckCell label="自定义" value={allCustomCount} unit="个" hint="shell / command / script / http" tone="ok" />
+        <DeckCell
+          label="已启用"
+          value={enabledCount}
+          unit="个"
+          hint={`累计调用 ${totalCalls} 次`}
+          tone={enabledCount === tools.length ? "ok" : "warn"}
+        />
+      </DeckGrid>
+
+      <Toolbar className="gap-2">
+        <div className="relative min-w-0 flex-1 sm:max-w-sm">
+          <SearchIcon className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             className="h-8 pl-8 text-sm"
             placeholder="搜索工具名、描述、Agent…"
@@ -414,71 +460,57 @@ export default function ToolsPage() {
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-      </div>
+        <span className="tech ml-auto text-[12px] text-muted-foreground tabular-nums">
+          {query.trim()
+            ? `${systemTools.length + customTools.length} / ${tools.length} 匹配`
+            : `${tools.length} 条`}
+        </span>
+      </Toolbar>
 
-      <Tabs defaultValue="system">
+      <Tabs defaultValue="system" className="flex flex-col gap-4">
         <TabsList>
           <TabsTrigger value="system">系统工具</TabsTrigger>
           <TabsTrigger value="custom">自定义工具</TabsTrigger>
         </TabsList>
 
         <TabsContent value="system">
-          <Card>
-            <CardHeader>
-              <CardTitle>系统工具</CardTitle>
-              <CardDescription>
-                {query.trim()
-                  ? `${systemTools.length} / ${allSystemCount} 个匹配，点击卡片编辑描述、参数默认值与 Agent 绑定`
-                  : `共 ${allSystemCount} 个，点击卡片编辑描述、参数默认值与 Agent 绑定`}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {systemTools.length === 0 ? (
-                <p className="text-muted-foreground py-6 text-center text-sm">
-                  {query.trim() ? "没有匹配的系统工具" : "（暂无系统工具，等待后端 seed）"}
-                </p>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {systemTools.map((t) => (
-                    <ToolGridCard key={t.key} tool={t} onClick={() => openTool(t)} />
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <Deck
+            index="02"
+            title="系统工具"
+            hint={
+              query.trim()
+                ? `${systemTools.length} / ${allSystemCount} 个匹配，点击行编辑描述、参数默认值与 Agent 绑定`
+                : `共 ${allSystemCount} 个，点击行编辑描述、参数默认值与 Agent 绑定`
+            }
+          >
+            {systemTools.length === 0 ? (
+              <p className="border border-border/65 py-8 text-center text-[13px] text-muted-foreground">
+                {query.trim() ? "没有匹配的系统工具" : "（暂无系统工具，等待后端 seed）"}
+              </p>
+            ) : (
+              <ToolTable tools={systemTools} onOpen={openTool} />
+            )}
+          </Deck>
         </TabsContent>
 
         <TabsContent value="custom">
-          <Card>
-            <CardHeader>
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <CardTitle>自定义工具</CardTitle>
-                  <CardDescription>
-                    {query.trim()
-                      ? `shell/command/script/http，${customTools.length} / ${allCustomCount} 个匹配，点击卡片编辑`
-                      : `shell(bash 声明) / command(命令) / script(Python) / http(API)，共 ${allCustomCount} 个，点击卡片编辑`}
-                  </CardDescription>
-                </div>
-                <Button size="sm" onClick={() => setCustomEdit("new")}>
-                  <PlusIcon /> 新建自定义工具
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {customTools.length === 0 ? (
-                <p className="text-muted-foreground py-6 text-center text-sm">
-                  {query.trim() ? "没有匹配的自定义工具" : "（暂无自定义工具，点击右上角「新建自定义工具」）"}
-                </p>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {customTools.map((t) => (
-                    <ToolGridCard key={t.key} tool={t} onClick={() => openTool(t)} />
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <Deck
+            index="03"
+            title="自定义工具"
+            hint={
+              query.trim()
+                ? `shell/command/script/http，${customTools.length} / ${allCustomCount} 个匹配，点击行编辑`
+                : `shell(bash 声明) / command(命令) / script(Python) / http(API)，共 ${allCustomCount} 个，点击行编辑`
+            }
+          >
+            {customTools.length === 0 ? (
+              <p className="border border-border/65 py-8 text-center text-[13px] text-muted-foreground">
+                {query.trim() ? "没有匹配的自定义工具" : "（暂无自定义工具，点击右上角「新建自定义工具」）"}
+              </p>
+            ) : (
+              <ToolTable tools={customTools} onOpen={openTool} />
+            )}
+          </Deck>
         </TabsContent>
       </Tabs>
 
@@ -802,7 +834,7 @@ function CustomToolDialog({
           </div>
 
           {kind !== "shell" && (
-            <div className="grid gap-1.5 rounded-md border p-3">
+            <div className="deck-rule grid gap-1.5 pt-3">
               <Label className="text-xs font-medium">测试运行（用当前表单，不会保存）</Label>
               <Textarea className="font-mono text-xs" rows={2} value={paramsText}
                 placeholder={'示例参数 JSON，如 {"target":"example.com"}'}
@@ -815,7 +847,7 @@ function CustomToolDialog({
               {testResult && (
                 <pre
                   className={
-                    "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-2 font-mono text-xs " +
+                    "max-h-64 overflow-auto whitespace-pre-wrap break-words border border-border/60 bg-card/40 p-2 font-mono text-xs " +
                     (testResult.is_error ? "text-destructive" : "")
                   }
                 >

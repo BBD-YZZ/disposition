@@ -11,13 +11,13 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: calc(var(--radius) - 1px);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --radius-2xl: calc(var(--radius) + 8px);
-  --radius-3xl: calc(var(--radius) + 12px);
-  --radius-4xl: calc(var(--radius) + 16px);
+  --radius-xl: calc(var(--radius) + 2px);
+  --radius-2xl: calc(var(--radius) + 4px);
+  --radius-3xl: calc(var(--radius) + 8px);
+  --radius-4xl: calc(var(--radius) + 12px);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -53,104 +53,120 @@
   --font-sans: var(--font-sans);
 }
 
-/* Default theme: "Glass Navy Command Deck".
-Light mode is the daylight variant of the same system — cool blue-tinted paper,
-deep teal accent, translucent surfaces. No separate default.css file. */
+/* 主题：纸张与石墨。
+   浅色是默认状态 —— 温白纸面、墨色文字、一点安全橙作为强调；
+   深色是同一套明度的夜间版：石墨底、雾白文字、更亮的橙。
+   颜色全部取自纸墨本身，不用渐变、光晕和霓虹。
+   数字一律等宽对齐；中文走系统黑体，正文 13–14px 为阅读尺寸。 */
 :root {
-  --radius: 0.75rem;
+  --radius: 0.3125rem;
 
-  --background: oklch(0.977 0.007 240);
-  --foreground: oklch(0.235 0.032 258);
+  --background: #f6f5f1;
+  --foreground: #14151a;
 
-  --card: oklch(1 0 0 / 0.72);
-  --card-foreground: oklch(0.235 0.032 258);
-  --popover: oklch(1 0 0 / 0.95);
-  --popover-foreground: oklch(0.235 0.032 258);
+  --card: #fffefa;
+  --card-foreground: #14151a;
+  --popover: #fffefa;
+  --popover-foreground: #14151a;
 
-  --primary: oklch(0.5 0.12 219);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.945 0.012 240 / 0.85);
-  --secondary-foreground: oklch(0.28 0.03 258);
-  --muted: oklch(0.95 0.01 240 / 0.8);
-  --muted-foreground: oklch(0.48 0.022 255);
-  --accent: oklch(0.93 0.022 230 / 0.9);
-  --accent-foreground: oklch(0.26 0.03 258);
-  --destructive: oklch(0.58 0.22 27.325);
-  --border: oklch(0.55 0.04 240 / 0.18);
-  --input: oklch(0.55 0.04 240 / 0.24);
-  --ring: oklch(0.55 0.115 218 / 0.5);
+  --primary: #bd4a27;
+  --primary-foreground: #fffaf6;
+  --secondary: #eceae3;
+  --secondary-foreground: #26272b;
+  --muted: #eceae3;
+  --muted-foreground: #6b6a64;
+  --accent: #efe5dd;
+  --accent-foreground: #2b1d16;
+  --destructive: #b5322a;
+  --border: rgba(20, 21, 26, 0.14);
+  --input: rgba(20, 21, 26, 0.22);
+  --ring: rgba(189, 74, 39, 0.4);
 
-  --chart-1: oklch(0.58 0.12 218);
-  --chart-2: oklch(0.55 0.16 300);
-  --chart-3: oklch(0.58 0.13 255);
-  --chart-4: oklch(0.7 0.15 78);
-  --chart-5: oklch(0.6 0.18 15);
+  --chart-1: #c8522d;
+  --chart-2: #4a6a5a;
+  --chart-3: #37506d;
+  --chart-4: #a2896a;
+  --chart-5: #b5322a;
 
-  --sidebar: oklch(1 0 0 / 0.66);
-  --sidebar-foreground: oklch(0.28 0.03 258);
-  --sidebar-primary: oklch(0.55 0.115 218);
-  --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.55 0.115 218 / 0.1);
-  --sidebar-accent-foreground: oklch(0.26 0.03 258);
-  --sidebar-border: oklch(0.55 0.04 240 / 0.16);
-  --sidebar-ring: oklch(0.55 0.115 218 / 0.45);
+  --sidebar: #f1efe9;
+  --sidebar-foreground: #1a1b1f;
+  --sidebar-primary: #bd4a27;
+  --sidebar-primary-foreground: #fffaf6;
+  --sidebar-accent: rgba(20, 21, 26, 0.055);
+  --sidebar-accent-foreground: #14151a;
+  --sidebar-border: rgba(20, 21, 26, 0.1);
+  --sidebar-ring: rgba(189, 74, 39, 0.32);
 
-  /* glass / glow / backdrop primitives */
-  --glass-border: oklch(1 0 0 / 0.7);
-  --glass-sheen: oklch(1 0 0 / 0.65);
-  --glass-shadow: oklch(0.3 0.05 255 / 0.16);
-  --glow-1: oklch(0.55 0.115 218 / 0.18);
-  --glow-2: oklch(0.55 0.16 300 / 0.12);
-  --grid-line: oklch(0.55 0.04 240 / 0.09);
+  /* 面板与分隔：一层纸、一条发丝线，不做发光。 */
+  --glass-border: rgba(20, 21, 26, 0.11);
+  --glass-sheen: rgba(255, 255, 255, 0.55);
+  --glass-shadow: rgba(24, 25, 27, 0.08);
+  --glow-1: transparent;
+  --glow-2: transparent;
+  --grid-line: rgba(20, 21, 26, 0.035);
+
+  --panel-line: rgba(20, 21, 26, 0.13);
+  --panel-mark: rgba(20, 21, 26, 0.22);
+  --panel-inset: #fbfaf5;
+  --signal-ok: #2c7a54;
+  --signal-warn: #a4661b;
+  --signal-bad: #b5322a;
+  --signal-trace: #3d5a80;
 
   /* fonts */
-  --font-sans: var(--font-geist);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-plex);
+  --font-mono: var(--font-plex-mono);
 }
 
 .dark {
-  --background: oklch(0.165 0.028 259);
-  --foreground: oklch(0.95 0.012 250);
+  --background: #18191b;
+  --foreground: #eff0f1;
 
-  --card: oklch(0.25 0.032 259 / 0.55);
-  --card-foreground: oklch(0.96 0.01 250);
-  --popover: oklch(0.225 0.034 259 / 0.94);
-  --popover-foreground: oklch(0.96 0.01 250);
+  --card: #1f2023;
+  --card-foreground: #eff0f1;
+  --popover: #202124;
+  --popover-foreground: #eff0f1;
 
-  --primary: oklch(0.8 0.135 211);
-  --primary-foreground: oklch(0.18 0.032 258);
-  --secondary: oklch(0.31 0.035 259 / 0.6);
-  --secondary-foreground: oklch(0.95 0.012 250);
-  --muted: oklch(0.28 0.03 259 / 0.5);
-  --muted-foreground: oklch(0.74 0.022 250);
-  --accent: oklch(0.34 0.05 250 / 0.65);
-  --accent-foreground: oklch(0.98 0.005 250);
-  --destructive: oklch(0.68 0.2 22.216);
-  --border: oklch(0.68 0.05 220 / 0.16);
-  --input: oklch(0.68 0.05 220 / 0.2);
-  --ring: oklch(0.8 0.135 211 / 0.55);
+  --primary: #ff6742;
+  --primary-foreground: #18191b;
+  --secondary: #26282b;
+  --secondary-foreground: #e9eaec;
+  --muted: #232528;
+  --muted-foreground: #a2a4a8;
+  --accent: #2b2a27;
+  --accent-foreground: #f3f4f5;
+  --destructive: #f0716a;
+  --border: rgba(239, 240, 241, 0.15);
+  --input: rgba(239, 240, 241, 0.22);
+  --ring: rgba(255, 103, 66, 0.42);
 
-  --chart-1: oklch(0.8 0.135 211);
-  --chart-2: oklch(0.72 0.17 300);
-  --chart-3: oklch(0.72 0.14 255);
-  --chart-4: oklch(0.83 0.15 82);
-  --chart-5: oklch(0.72 0.18 18);
+  --chart-1: #ff6742;
+  --chart-2: #7fb79b;
+  --chart-3: #8fb0d3;
+  --chart-4: #d8b98f;
+  --chart-5: #f4837a;
 
-  --sidebar: oklch(0.21 0.032 259 / 0.5);
-  --sidebar-foreground: oklch(0.93 0.014 250);
-  --sidebar-primary: oklch(0.8 0.135 211);
-  --sidebar-primary-foreground: oklch(0.18 0.032 258);
-  --sidebar-accent: oklch(0.8 0.135 211 / 0.12);
-  --sidebar-accent-foreground: oklch(0.97 0.01 250);
-  --sidebar-border: oklch(0.68 0.05 220 / 0.14);
-  --sidebar-ring: oklch(0.8 0.135 211 / 0.45);
+  --sidebar: #141517;
+  --sidebar-foreground: #e8e9ea;
+  --sidebar-primary: #ff6742;
+  --sidebar-primary-foreground: #18191b;
+  --sidebar-accent: rgba(239, 240, 241, 0.07);
+  --sidebar-accent-foreground: #f4f5f6;
+  --sidebar-border: rgba(239, 240, 241, 0.1);
+  --sidebar-ring: rgba(255, 103, 66, 0.3);
 
-  --glass-border: oklch(1 0 0 / 0.09);
-  --glass-sheen: oklch(1 0 0 / 0.07);
-  --glass-shadow: oklch(0 0 0 / 0.55);
-  --glow-1: oklch(0.8 0.135 211 / 0.16);
-  --glow-2: oklch(0.6 0.19 300 / 0.16);
-  --grid-line: oklch(0.85 0.06 215 / 0.055);
+  --glass-border: rgba(239, 240, 241, 0.1);
+  --glass-sheen: rgba(255, 255, 255, 0.04);
+  --glass-shadow: rgba(0, 0, 0, 0.45);
+  --grid-line: rgba(239, 240, 241, 0.03);
+
+  --panel-line: rgba(239, 240, 241, 0.13);
+  --panel-mark: rgba(239, 240, 241, 0.24);
+  --panel-inset: #1c1d20;
+  --signal-ok: #6bc79a;
+  --signal-warn: #e3a95a;
+  --signal-bad: #f4837a;
+  --signal-trace: #93b3d3;
 }
 
 @layer base {
@@ -158,7 +174,7 @@ deep teal accent, translucent surfaces. No separate default.css file. */
     @apply border-border outline-ring/50;
   }
 
-  /* 底色挂在 html 上，body 保持透明，让氛围背景层（-z-10）可见。 */
+  /* 底色挂在 html 上，body 保持透明，让背景层（-z-10）可见。 */
   html {
     @apply font-sans;
     background-color: var(--background);
@@ -167,95 +183,244 @@ deep teal accent, translucent surfaces. No separate default.css file. */
   body {
     @apply text-foreground;
     background-color: transparent;
-    font-family: var(--font-sans), system-ui, sans-serif;
+    /* next/font 的变量挂在 body 上，:root 里的 var() 会解析成空串，
+       所以等宽字体栈必须在 body 上重新绑定，否则 .tech/.readout 会退回正文字体。 */
+    --font-mono: var(--font-plex-mono), "Cascadia Mono", Consolas, ui-monospace, monospace;
+    --font-pixel: var(--font-mono);
+    font-family:
+      var(--font-sans), "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
 
-  /* 弹层统一玻璃质感：半透明底 + 模糊 + 细亮边。 */
+  ::selection {
+    background: color-mix(in srgb, var(--primary) 24%, transparent);
+    color: var(--foreground);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--foreground) 22%, transparent) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--foreground) 22%, transparent);
+    background-clip: content-box;
+    border: 3px solid transparent;
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--foreground) 34%, transparent);
+    background-clip: content-box;
+  }
+
+  /* 键盘焦点：裸链接与自绘按钮给一圈清晰的橙线；
+     表单控件与 shadcn 组件自带 ring，避免叠两圈。 */
+  a:focus-visible,
+  summary:focus-visible,
+  [tabindex]:focus-visible,
+  button:not([data-slot]):focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--primary) 68%, transparent);
+    outline-offset: 2px;
+  }
+
+  input,
+  textarea {
+    caret-color: var(--primary);
+  }
+
+  /* 锚点滚动时避开吸顶栏。 */
+  html {
+    scroll-padding-top: 3.5rem;
+  }
+
+  /* 弹层：一张实色纸卡片，只有一圈发丝边。 */
   [data-slot="dialog-content"],
   [data-slot="popover-content"],
   [data-slot="dropdown-menu-content"],
   [data-slot="select-content"],
   [data-slot="sheet-content"],
   [data-slot="tooltip-content"] {
-    -webkit-backdrop-filter: blur(16px) saturate(150%);
-    backdrop-filter: blur(16px) saturate(150%);
-    border-color: var(--glass-border);
-    box-shadow:
-      inset 0 1px 0 0 var(--glass-sheen),
-      0 24px 48px -28px var(--glass-shadow);
+    border-color: var(--border);
+    box-shadow: 0 12px 32px -20px var(--glass-shadow);
   }
 
-  /* 侧边栏玻璃底座（含移动端抽屉）。 */
+  /* 侧边栏：与正文同一张纸，右侧一条发丝线分隔。 */
   [data-slot="sidebar-inner"] {
-    -webkit-backdrop-filter: blur(22px) saturate(150%);
-    backdrop-filter: blur(22px) saturate(150%);
-    box-shadow: inset 0 1px 0 0 var(--glass-sheen);
+    background-image: none;
+    background-color: var(--sidebar);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
   }
 
-  /* 当前导航项：左侧霓虹指示条 + 描边，替代纯色块高亮。 */
+  /* 导航项：阅读尺寸、轻微圆角，选中靠底色和字重区分。 */
+  [data-slot="sidebar-menu-button"] {
+    height: 2rem;
+    gap: 0.6rem;
+    padding-inline: 0.5rem;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    letter-spacing: 0;
+    color: color-mix(in srgb, var(--sidebar-foreground) 82%, transparent);
+  }
+
+  [data-slot="sidebar-menu-button"] svg {
+    width: 15px;
+    height: 15px;
+    opacity: 0.65;
+    transition: opacity 160ms ease;
+  }
+
+  [data-slot="sidebar-menu-button"]:hover {
+    background-color: color-mix(in srgb, var(--sidebar-foreground) 4%, transparent);
+    color: var(--sidebar-foreground);
+  }
+
   [data-slot="sidebar-menu-button"][data-active="true"] {
     position: relative;
-    box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--sidebar-primary) 24%, transparent);
+    background-color: var(--sidebar-accent);
+    background-image: none;
+    color: var(--sidebar-foreground);
+    font-weight: 500;
+    box-shadow: none;
   }
 
-  [data-slot="sidebar-menu-button"][data-active="true"]::before {
-    content: "";
-    position: absolute;
-    top: 7px;
-    bottom: 7px;
-    left: 0;
-    width: 2px;
-    border-radius: 999px;
-    background: var(--sidebar-primary);
-    box-shadow: 0 0 12px var(--sidebar-primary);
+  [data-slot="sidebar-menu-button"][data-active="true"]::before,
+  [data-slot="sidebar-menu-button"][data-active="true"]::after {
+    content: none;
   }
 
   [data-slot="sidebar-menu-button"][data-active="true"] svg {
-    color: var(--sidebar-primary);
+    opacity: 1;
   }
 
+  [data-slot="sidebar-menu-sub"] {
+    gap: 0.1rem;
+    padding-left: 1.9rem;
+  }
+
+  [data-slot="sidebar-menu-sub-button"] {
+    height: 1.75rem;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+  }
+
+  [data-slot="sidebar-menu-sub-button"][data-active="true"] {
+    background: var(--sidebar-accent);
+    color: var(--sidebar-foreground);
+  }
+
+  /* 分组名：普通小标题，不做机打标签。 */
   [data-slot="sidebar-group-label"] {
-    font-family: var(--font-mono), ui-monospace, monospace;
-    font-size: 10px;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    height: 1.9rem;
+    padding-inline: 0.5rem;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    color: color-mix(in srgb, var(--sidebar-foreground) 55%, transparent);
   }
 
-  /* 所有卡片统一：顶部倒角亮线 + hover 时青色描边，无需逐页改 class。 */
+  [data-slot="sidebar-group-label"]::after {
+    content: none;
+  }
+
+  [data-slot="sidebar-group"] + [data-slot="sidebar-group"] {
+    border-top: 1px solid color-mix(in srgb, var(--sidebar-border) 80%, transparent);
+    padding-top: 0.5rem;
+    margin-top: 0.4rem;
+  }
+
+  /* 卡片：一块纸面，发丝边，轻微纸张厚度，不做角标。 */
   [data-slot="card"] {
     position: relative;
+    box-shadow: 0 1px 2px var(--glass-shadow);
     transition:
-      background-color 200ms ease,
-      box-shadow 200ms ease;
-  }
-
-  [data-slot="card"]::after {
-    content: "";
-    position: absolute;
-    inset-inline: 0;
-    top: 0;
-    height: 1px;
-    background: linear-gradient(90deg, transparent, var(--glass-sheen), transparent);
-    opacity: 0.85;
-    pointer-events: none;
+      border-color 180ms ease,
+      box-shadow 180ms ease;
   }
 
   [data-slot="card"]:hover {
-    box-shadow:
-      0 0 0 1px color-mix(in oklch, var(--primary) 16%, transparent),
-      0 24px 48px -34px var(--glass-shadow);
+    border-color: color-mix(in srgb, var(--foreground) 18%, transparent);
+    box-shadow: 0 2px 10px -8px var(--glass-shadow);
   }
 
-  /* 表头统一成等宽小字，数据表格一眼就是「仪表读数」。 */
+  .dark [data-slot="card"] {
+    box-shadow: none;
+  }
+
+  .dark [data-slot="card"]:hover {
+    box-shadow: none;
+  }
+
+  [data-slot="card"]::before,
+  [data-slot="card"]::after {
+    content: none;
+  }
+
+  /* 表头：普通小字，正常大小写。 */
   [data-slot="table-head"] {
-    font-family: var(--font-mono), ui-monospace, monospace;
-    font-size: 10px;
+    font-family: inherit;
+    font-size: 12px;
     font-weight: 500;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    letter-spacing: 0;
+    text-transform: none;
     color: var(--muted-foreground);
+    background: transparent;
+  }
+
+  [data-slot="table-row"] {
+    border-color: var(--panel-line);
+  }
+
+  [data-slot="badge"] {
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0;
+    border-radius: var(--radius-sm);
+  }
+}
+
+/* Tabs：普通分段选择，选中项用实色。 */
+@layer utilities {
+  [data-slot="tabs-list"] {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    padding: 2px;
+  }
+
+  [data-slot="tabs-trigger"] {
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: 0;
+    border-radius: calc(var(--radius-sm) - 1px);
+  }
+
+  [data-slot="tabs-trigger"][data-state="active"] {
+    border-color: var(--border);
+    background: var(--card);
+    color: var(--foreground);
+    box-shadow: none;
   }
 }
 
@@ -292,6 +457,12 @@ deep teal accent, translucent surfaces. No separate default.css file. */
     box-shadow: var(--shadow-2xl);
   }
 
+  html[data-font="plexSans"] body {
+    --font-sans: var(--font-plex);
+  }
+  html[data-font="plexMono"] body {
+    --font-sans: var(--font-plex-mono);
+  }
   html[data-font="inter"] body {
     --font-sans: var(--font-inter);
   }
@@ -401,145 +572,449 @@ html {
   }
 }
 
-/* ── Command-deck surfaces ───────────────────────────────────────────────────
- * 玻璃质感面板、HUD 标签、耀光描边。只做视觉，不改布局语义。
+/* ── 表面与排版原语 ─────────────────────────────────────────────────────────
+ * 保留原有类名以免页面调用点大改，但全部改成纸面语言：
+ * 无模糊、无渐变、无光晕、无角标、无 01/02 编号。
  * ------------------------------------------------------------------------- */
 @layer utilities {
   .glass-panel {
-    background-color: color-mix(in oklch, var(--card) 88%, transparent);
-    border: 1px solid var(--glass-border);
-    box-shadow:
-      inset 0 1px 0 0 var(--glass-sheen),
-      0 28px 60px -40px var(--glass-shadow);
-    -webkit-backdrop-filter: blur(18px) saturate(145%);
-    backdrop-filter: blur(18px) saturate(145%);
+    background-color: var(--card);
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 2px var(--glass-shadow);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   .glass-slab {
     background-color: var(--sidebar);
-    -webkit-backdrop-filter: blur(20px) saturate(150%);
-    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
-  /* 顶部一条渐变亮线，模拟机箱倒角反光。 */
   .glass-edge::before {
+    content: none;
+  }
+
+  /* 小标签：正常大小写、阅读尺寸、次要色。 */
+  .mono-label {
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--muted-foreground);
+  }
+
+  .glow-ring,
+  .glow-text {
+    box-shadow: none;
+    text-shadow: none;
+  }
+
+  .grid-veil,
+  .panel-grid {
+    background-image: none;
+  }
+
+  .animate-grid-drift,
+  .animate-aura,
+  .animate-radar,
+  .animate-sheen {
+    animation: none;
+  }
+
+  .animate-rise {
+    animation: rise-in 0.35s ease-out both;
+  }
+
+  /* 等宽只用于数字和代码，不用于中文标签。 */
+  .tech {
+    font-family: var(--font-mono), ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+  }
+
+  .readout {
+    font-family: var(--font-mono), ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+
+  /* 列表行号：只作定位，弱化到接近背景。 */
+  .index-num {
+    color: color-mix(in srgb, var(--foreground) 32%, transparent);
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+  }
+
+  /* 读数卡栅格：每格一张独立卡片，之间留白；不再共用一张底板。
+     每张卡由 --tone 决定自己的识别色（顶部细线 + 悬停描边）。 */
+  .deck-grid {
+    display: grid;
+    gap: 12px;
+    perspective: 900px;
+  }
+
+  /* 磨砂玻璃卡：半透明底 + 背景模糊 + 内侧高光；指针位置写进 --mx/--my，
+     倾斜写进 --rx/--ry，上限 4°。 */
+  .deck-cell {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--panel-line);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--panel-inset) 72%, transparent);
+    backdrop-filter: blur(10px) saturate(140%);
+    box-shadow: inset 0 1px 0 0 oklch(1 0 0 / 0.07);
+    transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+    transform-style: preserve-3d;
+    transition:
+      transform 0.35s cubic-bezier(0.22, 0.9, 0.28, 1),
+      border-color 0.16s ease,
+      box-shadow 0.2s ease;
+  }
+
+  .deck-cell:hover {
+    border-color: color-mix(in srgb, var(--tone, var(--primary)) 26%, var(--panel-line));
+    transition:
+      transform 0.12s ease-out,
+      border-color 0.16s ease,
+      box-shadow 0.2s ease;
+  }
+
+  .deck-cell::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 2px;
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--tone, var(--primary)) 78%, transparent),
+      color-mix(in srgb, var(--tone, var(--primary)) 18%, transparent) 48%,
+      transparent 78%
+    );
+  }
+
+  /* 指针处的柔和径向光斑：只在悬停时出现，跟着指针走。 */
+  .deck-cell-glow {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: radial-gradient(
+      90px circle at var(--mx, 50%) var(--my, 0%),
+      color-mix(in srgb, var(--tone, var(--primary)) 15%, transparent),
+      transparent 72%
+    );
+    opacity: 0;
+    transition: opacity 0.22s ease;
+  }
+
+  .deck-cell:hover .deck-cell-glow {
+    opacity: 1;
+  }
+
+  /* 指针附近的边框局部提亮：同样只描边，不覆盖内容。 */
+  .deck-cell-edge {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: radial-gradient(
+      70px circle at var(--mx, 50%) var(--my, 0%),
+      color-mix(in srgb, var(--tone, var(--primary)) 90%, transparent),
+      transparent 64%
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.22s ease;
+  }
+
+  .deck-cell:hover .deck-cell-edge {
+    opacity: 1;
+  }
+
+  /* 边缘流光：一段色光沿卡边巡游，只描边不着色内部。
+     做法是「环形遮罩 + 内部超大锥形渐变旋转」，不依赖 @property 动画，
+     任何浏览器都能真的转起来；各卡按 --beam-delay 错相位，连看像扫描。 */
+  .deck-cell-beam {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 2px;
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    opacity: 0.95;
+    transition: opacity 0.25s ease;
+  }
+
+  .deck-cell-beam > i {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 300%;
+    aspect-ratio: 1;
+    background: conic-gradient(
+      from 0deg,
+      transparent 0turn,
+      transparent 0.46turn,
+      color-mix(in srgb, var(--tone, var(--primary)) 55%, transparent) 0.62turn,
+      var(--tone, var(--primary)) 0.78turn,
+      var(--tone, var(--primary)) 0.88turn,
+      color-mix(in srgb, var(--tone, var(--primary)) 50%, transparent) 0.97turn,
+      transparent 1turn
+    );
+    transform: translate(-50%, -50%) rotate(0deg);
+    animation: beam-spin 8s linear infinite;
+    animation-delay: var(--beam-delay, 0s);
+    will-change: transform;
+  }
+
+  .deck-cell:hover .deck-cell-beam {
+    opacity: 1;
+  }
+
+  .deck-grid > *:nth-child(2) {
+    --beam-delay: -1.5s;
+  }
+
+  .deck-grid > *:nth-child(3) {
+    --beam-delay: -3s;
+  }
+
+  .deck-grid > *:nth-child(4) {
+    --beam-delay: -4.5s;
+  }
+
+  .deck-grid > *:nth-child(5) {
+    --beam-delay: -6s;
+  }
+
+  .deck-grid > *:nth-child(6) {
+    --beam-delay: -7.5s;
+  }
+
+  /* 侧栏当前项胶囊：半透明玻璃 + 一圈细高光。
+     位置与拉伸由 NavMain 用 Web Animations 驱动，这里只定材质。 */
+  .nav-capsule {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    z-index: 0;
+    border-radius: var(--radius-sm);
+    background:
+      linear-gradient(180deg, oklch(1 0 0 / 0.75), oklch(1 0 0 / 0.2) 55%, oklch(1 0 0 / 0) 100%),
+      color-mix(in srgb, var(--foreground) 10%, transparent);
+    backdrop-filter: blur(10px) saturate(160%);
+    box-shadow:
+      inset 0 1px 0 0 oklch(1 0 0 / 1),
+      inset 0 0 0 1px color-mix(in srgb, var(--foreground) 11%, transparent),
+      inset 0 -1px 0 0 color-mix(in srgb, var(--foreground) 5%, transparent),
+      0 1px 2px oklch(0 0 0 / 0.06);
+    pointer-events: none;
+  }
+
+  /* 深色下玻璃要压亮一点，否则整枚胶囊会陷进侧栏底色。 */
+  .dark .nav-capsule {
+    background:
+      linear-gradient(180deg, oklch(1 0 0 / 0.18), oklch(1 0 0 / 0.04) 60%, oklch(1 0 0 / 0) 100%),
+      color-mix(in srgb, var(--foreground) 14%, transparent);
+    box-shadow:
+      inset 0 1px 0 0 oklch(1 0 0 / 0.26),
+      inset 0 0 0 1px oklch(1 0 0 / 0.09),
+      0 1px 3px oklch(0 0 0 / 0.35);
+  }
+
+  /* 悬停行的材质覆盖在文件末尾（层外），见「侧栏悬停行」。 */
+
+  /* 菜单行压在胶囊之上，玻璃底才透得出来。 */
+  [data-slot="sidebar-menu-item"] {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* 收成图标时：悬停的图标放大，上下相邻的跟随一点。 */
+  [data-collapsible="icon"] [data-slot="sidebar-menu-button"] svg {
+    transition: transform 0.2s cubic-bezier(0.32, 0.9, 0.3, 1.25);
+  }
+
+  [data-collapsible="icon"] [data-slot="sidebar-menu-item"]:hover [data-slot="sidebar-menu-button"] svg {
+    transform: scale(1.32);
+  }
+
+  [data-collapsible="icon"] [data-slot="sidebar-menu-item"]:hover + [data-slot="sidebar-menu-item"] [data-slot="sidebar-menu-button"] svg,
+  [data-collapsible="icon"]
+    [data-slot="sidebar-menu-item"]:has(+ [data-slot="sidebar-menu-item"]:hover)
+    [data-slot="sidebar-menu-button"]
+    svg {
+    transform: scale(1.15);
+  }
+
+  .deck-rule {
+    position: relative;
+  }
+
+  .deck-rule::before {
     content: "";
     position: absolute;
     inset-inline: 0;
     top: 0;
     height: 1px;
-    background: linear-gradient(90deg, transparent, var(--glass-sheen), transparent);
-    pointer-events: none;
+    background: var(--panel-line);
   }
 
-  .mono-label {
-    font-family: var(--font-mono), ui-monospace, monospace;
-    font-size: 10px;
-    font-weight: 500;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--muted-foreground);
+  .panel-marks::before {
+    content: none;
   }
 
-  .glow-ring {
-    box-shadow:
-      inset 0 0 0 1px color-mix(in oklch, var(--ring) 55%, transparent),
-      0 0 24px -8px var(--glow-1);
+  .scanlines::after {
+    content: none;
   }
 
-  .glow-text {
-    text-shadow: 0 0 18px var(--glow-1);
+  .tick-scale {
+    display: none;
   }
 
-  .grid-veil {
-    background-image:
-      linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-      linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
-    background-size: 56px 56px;
+  /* 旧「发光分隔线」：现在是普通发丝线。 */
+  .rule-glow {
+    height: 1px;
+    background: var(--border);
   }
 
-  .animate-grid-drift {
-    animation: grid-drift 42s linear infinite;
+  /* 进场：只做轻微淡入，错峰幅度很小。 */
+  .stagger > * {
+    animation: rise-in 0.3s ease-out both;
   }
 
-  .animate-aura {
-    animation: aura-drift 26s ease-in-out infinite alternate;
+  .stagger > *:nth-child(1) {
+    animation-delay: 0s;
+  }
+  .stagger > *:nth-child(2) {
+    animation-delay: 0.03s;
+  }
+  .stagger > *:nth-child(3) {
+    animation-delay: 0.06s;
+  }
+  .stagger > *:nth-child(4) {
+    animation-delay: 0.09s;
+  }
+  .stagger > *:nth-child(5) {
+    animation-delay: 0.12s;
+  }
+  .stagger > *:nth-child(6) {
+    animation-delay: 0.15s;
+  }
+  .stagger > *:nth-child(7) {
+    animation-delay: 0.18s;
+  }
+  .stagger > *:nth-child(8) {
+    animation-delay: 0.21s;
+  }
+  .stagger > *:nth-child(9) {
+    animation-delay: 0.24s;
+  }
+  .stagger > *:nth-child(10) {
+    animation-delay: 0.27s;
+  }
+  .stagger > *:nth-child(11) {
+    animation-delay: 0.3s;
+  }
+  .stagger > *:nth-child(12) {
+    animation-delay: 0.33s;
   }
 
-  .animate-radar {
-    animation: radar-sweep 9s linear infinite;
+  /* 图表：坐标轴用正文小字，网格极淡。 */
+  [data-slot="chart"] .recharts-cartesian-axis-tick text,
+  [data-slot="chart"] .recharts-polar-angle-axis-tick text {
+    font-family: inherit;
+    font-size: 11px;
+    letter-spacing: 0;
   }
 
-  .animate-rise {
-    animation: rise-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-
-  .animate-sheen {
-    animation: sheen-sweep 7s ease-in-out infinite;
+  [data-slot="chart"] .recharts-cartesian-grid line {
+    stroke: var(--panel-line);
   }
 }
 
-@keyframes grid-drift {
+/* 流光：内部那层超大锥形渐变匀速自转，遮罩负责裁成卡边细环。 */
+@keyframes beam-spin {
   from {
-    background-position: 0 0;
+    transform: translate(-50%, -50%) rotate(0deg);
   }
   to {
-    background-position: 56px 56px;
+    transform: translate(-50%, -50%) rotate(360deg);
   }
 }
 
-@keyframes aura-drift {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-    opacity: 0.85;
-  }
-  50% {
-    transform: translate3d(3%, -4%, 0) scale(1.12);
-    opacity: 1;
-  }
-  100% {
-    transform: translate3d(-3%, 3%, 0) scale(1.04);
-    opacity: 0.9;
-  }
-}
-
-@keyframes radar-sweep {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
+/* 入场只动独立的 translate，不占用 transform，
+   否则 fill-mode:both 会把卡片的 3D 倾斜永久压平。 */
 @keyframes rise-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 10px, 0);
+    translate: 0 4px;
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    translate: 0 0;
   }
 }
 
-@keyframes sheen-sweep {
-  0%,
-  100% {
-    opacity: 0.15;
-  }
-  50% {
-    opacity: 0.45;
-  }
-}
-
-/* 动效偏好为「减少」时全部关掉，静态下依然成立。 */
+/* 入场动画在「减少动效」下关掉（属于一过性的位移）。
+   卡片流光、悬停光斑、倾斜与侧栏胶囊是界面识别特征，保持开启。 */
 @media (prefers-reduced-motion: reduce) {
-  .animate-grid-drift,
-  .animate-aura,
-  .animate-radar,
   .animate-rise,
   .animate-sheen {
     animation: none !important;
   }
+
+  .stagger > * {
+    animation: none !important;
+  }
+}
+
+/* 侧栏悬停行：与当前项胶囊同一套玻璃材质。
+   必须放在所有 @layer 之外——Tailwind 的 hover:bg-sidebar-accent 属于
+   utilities 层，层级优先级高于 base 层，层内写多高特异性都压不住它。 */
+[data-slot="sidebar"]
+  [data-slot="sidebar-menu-item"]
+  > [data-slot="sidebar-menu-button"]:not([data-active="true"]):hover {
+  border-radius: var(--radius-sm);
+  background:
+    linear-gradient(180deg, oklch(1 0 0 / 0.42), oklch(1 0 0 / 0) 58%),
+    color-mix(in srgb, var(--foreground) 2.5%, transparent);
+  box-shadow: inset 0 1px 0 0 oklch(1 0 0 / 0.6);
+}
+
+.dark
+  [data-slot="sidebar"]
+  [data-slot="sidebar-menu-item"]
+  > [data-slot="sidebar-menu-button"]:not([data-active="true"]):hover {
+  background:
+    linear-gradient(180deg, oklch(1 0 0 / 0.1), oklch(1 0 0 / 0) 58%),
+    color-mix(in srgb, var(--foreground) 5%, transparent);
+  box-shadow: inset 0 1px 0 0 oklch(1 0 0 / 0.12);
+}
+
+/* 子菜单行同样换成玻璃悬停，避免展开后又回到整块灰底。 */
+[data-slot="sidebar"] [data-slot="sidebar-menu-sub-button"]:hover {
+  background:
+    linear-gradient(180deg, oklch(1 0 0 / 0.36), oklch(1 0 0 / 0) 58%),
+    color-mix(in srgb, var(--foreground) 3%, transparent);
+  box-shadow: none;
+}
+
+.dark [data-slot="sidebar"] [data-slot="sidebar-menu-sub-button"]:hover {
+  background:
+    linear-gradient(180deg, oklch(1 0 0 / 0.08), oklch(1 0 0 / 0) 58%),
+    color-mix(in srgb, var(--foreground) 4%, transparent);
+  box-shadow: none;
 }

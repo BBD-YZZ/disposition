@@ -1,27 +1,22 @@
-"use client";
+﻿"use client";
 
 import * as React from "react";
-import { toast } from "sonner";
-import { PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
 
+import { PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
+import { toast } from "sonner";
+
+import { Deck, DeckCell, DeckGrid, PageHeader, RailRow, SectionBand, Signal, Split } from "@/components/instrument";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-} from "@/components/ui/sheet";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import type { MCPServer, MCPTool, Agent } from "@/lib/types";
+import type { Agent, MCPServer, MCPTool } from "@/lib/types";
 
 type Transport = "stdio" | "http" | "sse";
 type FormState = {
@@ -59,6 +54,10 @@ export default function MCPPage() {
   const [tools, setTools] = React.useState<MCPTool[]>([]);
   const [toolsLoading, setToolsLoading] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
+  const [selectedId, setSelectedId] = React.useState<number | null>(null);
+  const [detailTools, setDetailTools] = React.useState<MCPTool[]>([]);
+  const [detailLoading, setDetailLoading] = React.useState(false);
+  const [detailRefreshing, setDetailRefreshing] = React.useState(false);
 
   const load = React.useCallback(() => {
     api.agents().then(setAgents).catch(() => {});
@@ -78,6 +77,32 @@ export default function MCPPage() {
   React.useEffect(() => {
     load();
   }, [load]);
+
+  const activeId = (selectedId && servers.some((s) => s.id === selectedId) ? selectedId : servers[0]?.id) ?? null;
+
+  // 右栏工具清单：跟随左栏选中项取一次工具详情，只用于展示。
+  React.useEffect(() => {
+    if (!activeId) {
+      setDetailTools([]);
+      return;
+    }
+    let cancelled = false;
+    setDetailLoading(true);
+    api
+      .mcpTools(activeId)
+      .then((t) => {
+        if (!cancelled) setDetailTools(t);
+      })
+      .catch(() => {
+        if (!cancelled) setDetailTools([]);
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId]);
 
   function setF(patch: Partial<FormState>) {
     setForm((f) => ({ ...f, ...patch }));
@@ -219,6 +244,22 @@ export default function MCPPage() {
     }
   }
 
+  // 右栏「刷新工具」：重新握手这台服务器，拿一份最新的工具清单，不打开编辑面板。
+  async function refreshDetail() {
+    if (!activeId || detailRefreshing) return;
+    setDetailRefreshing(true);
+    try {
+      const t = await api.refreshMcpServer(activeId);
+      setDetailTools(t);
+      toast.success(`发现 ${t.length} 个工具`);
+      load();
+    } catch (e) {
+      toast.error("刷新失败：" + (e as Error).message);
+    } finally {
+      setDetailRefreshing(false);
+    }
+  }
+
   async function removeServer(s: MCPServer) {
     try {
       await api.deleteMcpServer(s.id);
@@ -356,7 +397,7 @@ export default function MCPPage() {
         <div className="flex items-center justify-between">
           <span className="text-muted-foreground text-sm">{tools.length} 个工具</span>
           <Button size="sm" variant="outline" disabled={refreshing} onClick={refreshTools}>
-            <RefreshCwIcon className={refreshing ? "animate-spin" : ""} /> 刷新
+            <RefreshCwIcon className={refreshing ? "animate-spin" : ""} /> 刷新列表
           </Button>
         </div>
         {toolsLoading ? (
@@ -389,89 +430,217 @@ export default function MCPPage() {
     );
   }
 
+  const connected = servers.filter((s) => s.enabled).length;
+  const toolTotal = servers.reduce((n, s) => n + (s.tools?.length ?? 0), 0);
+  const anomalies = servers.filter((s) => s.enabled && !s.tools?.length).length;
+  const selected = servers.find((s) => s.id === activeId) ?? servers[0] ?? null;
+  const railTone = (s: MCPServer): "ok" | "warn" | "bad" => (!s.enabled ? "warn" : s.tools?.length ? "ok" : "bad");
+  const endpointOf = (s: MCPServer) =>
+    s.transport === "stdio" ? [s.command, ...(s.args ?? [])].filter(Boolean).join(" ") : (s.url ?? "");
+
   return (
-    <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">MCP</h1>
-        <p className="text-muted-foreground text-sm">外部 MCP 工具服务器 · 按 Agent 授权可见</p>
-      </div>
+    <div className="flex flex-1 flex-col gap-5">
+      <PageHeader
+        index="10"
+        channel="MCP / SERVERS"
+        title="协议扩展"
+        subtitle="外部 MCP 工具服务器 · 按 Agent 授权可见"
+        meta={
+          <>
+            <Signal tone={connected ? "ok" : "warn"} label={`${connected} 台已连接`} pulse={false} />
+            <span className="tech text-[12px] text-muted-foreground">共 {servers.length} 台</span>
+          </>
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={openAdd}>
+              <PlusIcon /> 添加扩展
+            </Button>
+            {!servers.some((s) => s.name === "OWASP ZAP") && (
+              <Button size="sm" variant="outline" onClick={openZAPPreset}>
+                <PlusIcon /> OWASP ZAP 预设
+              </Button>
+            )}
+          </div>
+        }
+      />
 
-      <div className="flex flex-wrap gap-3">
-        <button
-          type="button"
-          onClick={openAdd}
-          className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-foreground/70 border-dashed px-4 text-foreground/70 transition hover:bg-muted/60 hover:shadow-sm"
-        >
-          <PlusIcon className="size-5" />
-          <span className="text-sm">添加 MCP</span>
-        </button>
+      <DeckGrid cols={4}>
+        <DeckCell label="服务器" value={servers.length} unit="台" hint="已配置的 MCP 服务器" tone="primary" />
+        <DeckCell
+          label="已连接"
+          value={connected}
+          unit="台"
+          hint={servers.length - connected ? `${servers.length - connected} 台未启用` : "全部启用"}
+          tone="ok"
+        />
+        <DeckCell label="工具" value={toolTotal} unit="个" hint="已发现的工具总数" tone="trace" />
+        <DeckCell
+          label="异常"
+          value={anomalies}
+          unit="台"
+          hint={anomalies ? "已启用但未发现工具" : "无异常"}
+          tone={anomalies ? "bad" : "ok"}
+        />
+      </DeckGrid>
 
-        {!servers.some((s) => s.name === "OWASP ZAP") && (
-          <button
-            type="button"
-            onClick={openZAPPreset}
-            className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-foreground/70 border-dashed px-4 text-foreground/70 transition hover:bg-muted/60 hover:shadow-sm"
-          >
-            <PlusIcon className="size-5" />
-            <span className="text-sm">OWASP ZAP 预设</span>
-          </button>
-        )}
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {servers.map((s) => (
-          <Card
-            key={s.id}
-            onClick={() => openEdit(s)}
-            className="hover:border-primary/60 cursor-pointer gap-3 transition hover:shadow-sm"
-          >
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <ServerIcon className="text-muted-foreground size-4 shrink-0" />
-                <CardTitle className="truncate text-base">{s.name}</CardTitle>
-                <Badge variant="outline" className="uppercase">
-                  {s.transport}
-                </Badge>
-                <div className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                  <Switch
-                    checked={s.enabled}
-                    onCheckedChange={() => toggleEnabled(s)}
-                    aria-label="启用"
+      <Deck index="02" title="服务器清单" hint={`${servers.length} 台`}>
+        {servers.length === 0 ? (
+          <p className="tech border border-border/65 py-10 text-center text-[12.5px] text-muted-foreground">
+            （暂无 MCP 服务器 · 点击右上「添加扩展」接入）
+          </p>
+        ) : (
+          <Split
+            rail={
+              <div className="flex flex-col">
+                {servers.map((s, i) => (
+                  <RailRow
+                    key={s.id}
+                    index={String(i + 1).padStart(2, "0")}
+                    title={s.name}
+                    tone={railTone(s)}
+                    active={selected?.id === s.id}
+                    onClick={() => setSelectedId(s.id)}
+                    meta={
+                      <>
+                        <span className="tech">{s.transport}</span>
+                        <span className="truncate">{endpointOf(s) || "—"}</span>
+                      </>
+                    }
                   />
-                  <Button
-                    size="icon"
-                    variant="outline"
-                    aria-label="删除"
-                    onClick={() => removeServer(s)}
-                  >
-                    <Trash2Icon className="text-destructive" />
-                  </Button>
-                </div>
+                ))}
               </div>
-            </CardHeader>
-            <CardContent className="grid gap-3">
-              <p className="text-muted-foreground text-sm">
-                {s.tools && s.tools.length > 0 ? `${s.tools.length} 个工具` : "尚未发现工具"} · 调用{" "}
-                {s.calls ?? 0} 次
-              </p>
-              <div className="grid gap-2" onClick={(e) => e.stopPropagation()}>
-                <span className="text-muted-foreground text-xs">可见性（按 Agent 授权）</span>
-                <div className="flex flex-wrap gap-x-4 gap-y-2">
-                  {agents.map((a) => (
-                    <label key={a.key} className="flex items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={(visibility[s.id] ?? []).includes(a.id)}
-                        onCheckedChange={() => toggleVisibility(s.id, a.id, a.name)}
+            }
+          >
+            {selected && (
+              <div className="flex min-w-0 flex-col gap-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ServerIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate font-medium text-[15px]">{selected.name}</span>
+                      <Badge variant="outline" className="px-1.5 py-0 text-[12px]">
+                        {selected.transport}
+                      </Badge>
+                      <Signal
+                        tone={selected.enabled ? "ok" : "warn"}
+                        label={selected.enabled ? "已启用" : "已停用"}
+                        pulse={false}
                       />
-                      {a.name}
+                    </div>
+                    <p className="tech mt-1 truncate text-[12px] text-muted-foreground">
+                      {endpointOf(selected) || "—"}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                    <label className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+                      <Switch
+                        checked={selected.enabled}
+                        onCheckedChange={() => toggleEnabled(selected)}
+                        aria-label="启用该扩展"
+                      />
+                      启用
                     </label>
-                  ))}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={detailRefreshing}
+                      onClick={() => void refreshDetail()}
+                    >
+                      <RefreshCwIcon className={detailRefreshing ? "animate-spin" : ""} /> 刷新工具
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => openEdit(selected)}>
+                      编辑配置
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-muted-foreground hover:text-destructive"
+                      onClick={() => void removeServer(selected)}
+                    >
+                      <Trash2Icon className="size-3.5" /> 删除扩展
+                    </Button>
+                  </div>
                 </div>
+
+                <SectionBand index="01" label="连接信息" note={`${detailTools.length} 个工具`} />
+                <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-2 text-[12.5px]">
+                  <dt className="mono-label text-[12px]">传输方式</dt>
+                  <dd className="tech">{selected.transport}</dd>
+                  <dt className="mono-label text-[12px]">{selected.transport === "stdio" ? "COMMAND" : "URL"}</dt>
+                  <dd className="tech truncate">
+                    {selected.transport === "stdio" ? selected.command || "—" : selected.url || "—"}
+                  </dd>
+                  {selected.transport === "stdio" && (
+                    <>
+                      <dt className="mono-label text-[12px]">参数</dt>
+                      <dd className="tech truncate">{(selected.args ?? []).join(" ") || "—"}</dd>
+                    </>
+                  )}
+                  <dt className="mono-label text-[12px]">{selected.transport === "stdio" ? "环境变量" : "请求头"}</dt>
+                  <dd className="tech">{Object.keys(selected.env ?? {}).length} 项</dd>
+                  <dt className="mono-label text-[12px]">调用</dt>
+                  <dd className="readout">{selected.calls ?? 0}</dd>
+                  {selected.transport !== "stdio" && (
+                    <>
+                      <dt className="mono-label text-[12px]">TLS</dt>
+                      <dd>{selected.insecure ? "跳过证书校验" : "校验证书"}</dd>
+                    </>
+                  )}
+                </dl>
+
+                <SectionBand index="02" label="可见范围" note="按 Agent 授权" />
+                {agents.length === 0 ? (
+                  <p className="tech text-[12.5px] text-muted-foreground">（暂无 Agent）</p>
+                ) : (
+                  <div className="flex flex-wrap gap-x-5 gap-y-2">
+                    {agents.map((a) => (
+                      <label key={a.key} className="flex cursor-pointer items-center gap-2 text-[12.5px]">
+                        <Checkbox
+                          checked={(visibility[selected.id] ?? []).includes(a.id)}
+                          onCheckedChange={() => toggleVisibility(selected.id, a.id, a.name)}
+                        />
+                        {a.name}
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                <SectionBand index="03" label="工具" note={detailLoading ? "读取中" : `${detailTools.length} 个`} />
+                {detailLoading ? (
+                  <p className="tech text-[12.5px] text-muted-foreground">加载中…</p>
+                ) : detailTools.length === 0 ? (
+                  <p className="tech border border-border/65 px-3 py-4 text-center text-[12.5px] text-muted-foreground">
+                    尚未发现工具 · 点击上方「刷新工具」重新获取
+                  </p>
+                ) : (
+                  <div className="divide-y divide-border/50 border border-border/65">
+                    {detailTools.map((t, i) => (
+                      <div key={t.name} className="flex items-baseline gap-3 px-3 py-2.5">
+                        <span className="index-num w-6 shrink-0 text-[12px]">{String(i + 1).padStart(2, "0")}</span>
+                        <code className="shrink-0 font-mono text-[13px]">{t.name}</code>
+                        <span
+                          className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground"
+                          title={t.description}
+                        >
+                          {t.description || "（无描述）"}
+                        </span>
+                        <span
+                          className="flex shrink-0 items-baseline gap-1.5"
+                          title="已发起的调用次数，包括返回错误的调用"
+                        >
+                          <span className="mono-label text-[12px]">调用</span>
+                          <span className="readout text-[12.5px]">{t.calls ?? 0}</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+            )}
+          </Split>
+        )}
+      </Deck>
 
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent
@@ -479,7 +648,7 @@ export default function MCPPage() {
           className="w-full data-[side=right]:sm:max-w-lg"
         >
           <SheetHeader>
-            <SheetTitle>{editing ? editing.name : "添加 MCP 服务器"}</SheetTitle>
+            <SheetTitle>{editing ? editing.name : "添加协议扩展"}</SheetTitle>
             <SheetDescription>
               stdio 的 env 是子进程环境变量；http/sse 的 env 是请求头。使用 {mcpSecretRef("NAME")} 引用 Disposition
               进程环境变量中的凭据。
@@ -494,7 +663,7 @@ export default function MCPPage() {
               className="flex min-h-0 flex-1 flex-col px-4"
             >
               <TabsList>
-                <TabsTrigger value="config">配置</TabsTrigger>
+                <TabsTrigger value="config">连接配置</TabsTrigger>
                 <TabsTrigger value="tools">
                   工具列表{tools.length ? `（${tools.length}）` : ""}
                 </TabsTrigger>
@@ -503,7 +672,7 @@ export default function MCPPage() {
                 {renderForm()}
                 <div className="flex gap-2 pt-2 pb-6">
                   <Button onClick={saveForm} disabled={saving}>
-                    保存
+                    保存配置
                   </Button>
                 </div>
               </TabsContent>
@@ -516,7 +685,7 @@ export default function MCPPage() {
               {renderForm()}
               <div className="pt-2 pb-6">
                 <Button onClick={saveForm} disabled={saving}>
-                  <PlusIcon /> 添加
+                  <PlusIcon /> 添加扩展
                 </Button>
               </div>
             </div>

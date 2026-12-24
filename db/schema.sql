@@ -351,8 +351,24 @@ CREATE TABLE IF NOT EXISTS main_sessions (
 );
 
 -- =====================================================================
--- C. LLM profiles
+-- C. 账号与 LLM profiles
 -- =====================================================================
+-- users 是多账号登录的唯一权威来源（密码 bcrypt 哈希）。历史上是单管理员，
+-- 用户名/密码存在 settings 的 auth.username / auth.password_hash；
+-- 首次登录或初始化时会补建一行 role='admin' 的账号做兼容迁移。
+CREATE TABLE IF NOT EXISTS users (
+    id            BIGSERIAL PRIMARY KEY,
+    username      TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role          TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin','member')),
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_login_at TIMESTAMPTZ
+);
+
+-- 登录大小写不敏感（移动端首字母大写），唯一性也按小写判定。
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_key ON users (lower(username));
+
 CREATE TABLE IF NOT EXISTS settings (
     key        TEXT PRIMARY KEY,
     value      TEXT NOT NULL,
@@ -1111,6 +1127,11 @@ CREATE INDEX IF NOT EXISTS idx_conversations_pinned ON conversations(pinned_at D
 DROP TRIGGER IF EXISTS trg_conversations_upd ON conversations;
 CREATE TRIGGER trg_conversations_upd BEFORE UPDATE ON conversations
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- 会话 ↔ 任务绑定：一个会话最多绑定一个任务；任务删除/会话删除都会自动解绑。
+-- 放在 conversations 之后，保证外键引用已存在。
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS conversation_id BIGINT REFERENCES conversations(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_tasks_conversation ON tasks(conversation_id) WHERE conversation_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS conversation_activities (
     id                 BIGSERIAL PRIMARY KEY,

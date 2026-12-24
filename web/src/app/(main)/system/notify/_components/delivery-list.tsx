@@ -93,7 +93,7 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
           </SelectContent>
         </Select>
         <Button size="sm" variant="outline" onClick={load} disabled={loading}>
-          <RefreshCwIcon className={loading ? "animate-spin" : ""} /> 刷新
+          <RefreshCwIcon className={loading ? "animate-spin" : ""} /> 刷新列表
         </Button>
         <span className="text-muted-foreground ml-auto text-xs">共 {total} 条</span>
       </div>

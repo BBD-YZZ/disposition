@@ -46,12 +46,28 @@ const (
 	maxPasswordBytes = 72
 
 	// 管理员用户名：默认 disposition，可在设置里改成任意合法账号名。
-	// 用户名不参与 JWT 签名（subject 固定），改名不会让已签发的会话失效。
+	// 多账号上线后它只用于从旧版单管理员配置迁移出首个账号。
 	authUsernameKey      = "auth.username"
 	defaultAdminUsername = "disposition"
 	minUsernameRunes     = 3
 	maxUsernameRunes     = 32
+
+	// 角色：管理员可管理账号，普通成员只能使用业务功能。
+	roleAdmin  = "admin"
+	roleMember = "member"
 )
+
+// authIdentity 是 JWT 里携带的登录身份。旧版本签发的 token 没有这些声明，
+// 解析时会退化成「管理员」，因此升级后既有会话不会被强制登出。
+type authIdentity struct {
+	UID      int64
+	Username string
+	Role     string
+}
+
+func (id authIdentity) isAdmin() bool {
+	return id.Role == "" || id.Role == roleAdmin
+}
 
 // 登录限速参数。系统只有一个固定管理员账号，暴力破解是登录接口唯一现实的威胁：
 // 没有限速时攻击者可以无成本地反复让服务端做 bcrypt 校验。
@@ -223,24 +239,59 @@ func (s *Server) rotateJWTKey() error {
 	return nil
 }
 
-// signJWT issues a 7-day HS256 token for user Disposition.
+// signJWT 签发不含身份声明的旧式 token（测试与兼容路径用）。
 func signJWT(key []byte) (string, error) {
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
-		Subject:   "Disposition",
-		ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
-		IssuedAt:  jwt.NewNumericDate(time.Now()),
-	}).SignedString(key)
+	return signIdentityJWT(key, authIdentity{})
 }
 
-// verifyJWT returns true when tokenStr is a valid, non-expired HS256 token.
-func verifyJWT(tokenStr string, key []byte) bool {
+// signIdentityJWT 签发 7 天有效的 HS256 token，身份信息随声明一起下发。
+func signIdentityJWT(key []byte, id authIdentity) (string, error) {
+	claims := jwt.MapClaims{
+		"sub": id.Username,
+		"exp": time.Now().Add(jwtTTL).Unix(),
+		"iat": time.Now().Unix(),
+	}
+	if id.UID != 0 {
+		claims["uid"] = id.UID
+	}
+	if id.Role != "" {
+		claims["role"] = id.Role
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(key)
+}
+
+// parseJWT 解析并校验 token，返回携带的登录身份。
+func parseJWT(tokenStr string, key []byte) (authIdentity, bool) {
 	t, err := jwt.Parse(tokenStr, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method")
 		}
 		return key, nil
 	})
-	return err == nil && t.Valid
+	if err != nil || !t.Valid {
+		return authIdentity{}, false
+	}
+	claims, ok := t.Claims.(jwt.MapClaims)
+	if !ok {
+		return authIdentity{}, false
+	}
+	id := authIdentity{Role: roleAdmin}
+	if name, ok := claims["sub"].(string); ok {
+		id.Username = name
+	}
+	if role, ok := claims["role"].(string); ok && role != "" {
+		id.Role = role
+	}
+	if uid, ok := claims["uid"].(float64); ok {
+		id.UID = int64(uid)
+	}
+	return id, true
+}
+
+// verifyJWT returns true when tokenStr is a valid, non-expired HS256 token.
+func verifyJWT(tokenStr string, key []byte) bool {
+	_, ok := parseJWT(tokenStr, key)
+	return ok
 }
 
 // extractToken resolves the caller's JWT. An explicit Authorization header always
@@ -518,7 +569,26 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "密码已设置")
 		return
 	}
-	tok, err := signJWT(s.jwtKeySnapshot())
+	// 首次初始化同时落一个管理员账号，之后所有登录都走 users 表。
+	name, err := s.adminUsername(pg)
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if err := pg.UpsertAdminUser(name, string(hash)); err != nil {
+		writeErr(w, 500, "保存失败: "+err.Error())
+		return
+	}
+	user, found, err := pg.GetUserByUsername(name)
+	if err != nil || !found {
+		writeErr(w, 500, "保存失败")
+		return
+	}
+	tok, err := signIdentityJWT(s.jwtKeySnapshot(), authIdentity{
+		UID:      user.ID,
+		Username: user.Username,
+		Role:     user.Role,
+	})
 	if err != nil {
 		writeErr(w, 500, "token 生成失败")
 		return
@@ -544,7 +614,8 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "跨站请求被拒绝")
 		return
 	}
-	if !verifyJWT(extractToken(r), s.jwtKeySnapshot()) {
+	identity, ok := parseJWT(extractToken(r), s.jwtKeySnapshot())
+	if !ok {
 		writeErr(w, 401, "未授权")
 		return
 	}
@@ -564,16 +635,31 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
-	hash, ok, err := pg.GetSetting(authPassKey)
-	if err != nil {
-		writeErr(w, 503, errDataSourceUnavailable)
-		return
+	// 当前账号的密码以 users 表为准；旧式（无 uid）会话回落到 settings。
+	var err error
+	curHash := ""
+	if identity.UID != 0 {
+		curHash, err = pg.GetUserPasswordHash(identity.UID)
+		if err != nil {
+			writeErr(w, 503, errDataSourceUnavailable)
+			return
+		}
+	} else {
+		var found bool
+		curHash, found, err = pg.GetSetting(authPassKey)
+		if err != nil {
+			writeErr(w, 503, errDataSourceUnavailable)
+			return
+		}
+		if !found {
+			curHash = ""
+		}
 	}
-	if !ok || hash == "" {
+	if curHash == "" {
 		writeErr(w, 403, "密码未初始化，请先设置密码")
 		return
 	}
-	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.OldPassword)); err != nil {
+	if err := bcrypt.CompareHashAndPassword([]byte(curHash), []byte(req.OldPassword)); err != nil {
 		writeErr(w, 401, "当前密码错误")
 		return
 	}
@@ -586,11 +672,20 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "会话刷新失败，请重试")
 		return
 	}
-	if err := pg.SetSetting(authPassKey, string(newHash)); err != nil {
-		writeErr(w, 500, "保存失败: "+err.Error())
-		return
+	if identity.UID != 0 {
+		if err := pg.UpdateUserPassword(identity.UID, string(newHash)); err != nil {
+			writeErr(w, 500, "保存失败: "+err.Error())
+			return
+		}
 	}
-	tok, err := signJWT(s.jwtKeySnapshot())
+	// settings 里的哈希只服务于旧版单管理员路径和 reset-password.sh，保持一致。
+	if identity.isAdmin() {
+		if err := pg.SetSetting(authPassKey, string(newHash)); err != nil {
+			writeErr(w, 500, "保存失败: "+err.Error())
+			return
+		}
+	}
+	tok, err := signIdentityJWT(s.jwtKeySnapshot(), identity)
 	if err != nil {
 		writeErr(w, 500, "token 生成失败")
 		return
@@ -602,7 +697,8 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 // GET /api/auth/me — 返回当前登录身份，供前端展示账号名。该路由落在
 // /api/auth/* 前缀下（requireAuth 豁免），因此在这里自行校验 token。
 func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
-	if !verifyJWT(extractToken(r), s.jwtKeySnapshot()) {
+	identity, ok := parseJWT(extractToken(r), s.jwtKeySnapshot())
+	if !ok {
 		writeErr(w, 401, "未授权")
 		return
 	}
@@ -610,63 +706,21 @@ func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	name, err := s.adminUsername(pg)
-	if err != nil {
+	name, role := identity.Username, identity.Role
+	// 旧式 token 没有身份声明，从后台配置里取当时的用户名。
+	if name == "" {
+		legacy, err := s.adminUsername(pg)
+		if err != nil {
+			writeErr(w, 503, errDataSourceUnavailable)
+			return
+		}
+		name, role = legacy, roleAdmin
+	}
+	if err := s.ensureAdminUser(pg); err != nil {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"username": name, "initialized": true})
-}
-
-// POST /api/auth/change-username — 修改管理员用户名。需要当前密码确认身份。
-func (s *Server) authChangeUsername(w http.ResponseWriter, r *http.Request) {
-	s.authChangeMu.Lock()
-	defer s.authChangeMu.Unlock()
-
-	pg := s.pg(w)
-	if pg == nil {
-		return
-	}
-	if !sameOriginRequest(r) {
-		writeErr(w, 403, "跨站请求被拒绝")
-		return
-	}
-	if !verifyJWT(extractToken(r), s.jwtKeySnapshot()) {
-		writeErr(w, 401, "未授权")
-		return
-	}
-	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, "请求格式错误")
-		return
-	}
-	name := strings.TrimSpace(req.Username)
-	if msg := validateUsername(name); msg != "" {
-		writeErr(w, 400, msg)
-		return
-	}
-	hash, ok, err := pg.GetSetting(authPassKey)
-	if err != nil {
-		writeErr(w, 503, errDataSourceUnavailable)
-		return
-	}
-	if !ok || hash == "" {
-		writeErr(w, 403, "密码未初始化，请先设置密码")
-		return
-	}
-	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
-		writeErr(w, 401, "当前密码错误")
-		return
-	}
-	if err := pg.SetSetting(authUsernameKey, name); err != nil {
-		writeErr(w, 500, "保存失败: "+err.Error())
-		return
-	}
-	// 用户名不参与 JWT 签名，会话无需刷新。
-	writeJSON(w, 200, map[string]any{"ok": true, "username": name})
+	writeJSON(w, 200, map[string]any{"username": name, "role": role, "initialized": true})
 }
 
 // POST /api/auth/logout — clears the session cookies. Cookie-only sessions cannot
@@ -770,24 +824,28 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 429, fmt.Sprintf("登录失败次数过多，请 %d 秒后再试", secs))
 		return
 	}
-	// 用户名可自定义（默认 disposition）。大小写不敏感，避免移动端自动首字母大写
-	// 导致明明输对却登录失败。
-	wantUser, err := s.adminUsername(pg)
+	// 登录走 users 表，用户名大小写不敏感（移动端常自动首字母大写）。
+	if err := s.ensureAdminUser(pg); err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	username := strings.TrimSpace(req.Username)
+	user, found, err := pg.GetUserByUsername(username)
 	if err != nil {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
-	if !strings.EqualFold(strings.TrimSpace(req.Username), wantUser) {
+	if !found {
 		s.recordLoginFailure(ip)
 		writeErr(w, 401, "用户名或密码错误")
 		return
 	}
-	hash, ok, err := pg.GetSetting(authPassKey)
+	hash, err := pg.GetUserPasswordHash(user.ID)
 	if err != nil {
 		writeErr(w, 503, errDataSourceUnavailable)
 		return
 	}
-	if !ok || hash == "" {
+	if hash == "" {
 		writeErr(w, 403, "密码未初始化，请先设置密码")
 		return
 	}
@@ -797,11 +855,38 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.clearLoginFailures(ip)
-	tok, err := signJWT(s.jwtKeySnapshot())
+	_ = pg.TouchUserLogin(user.ID)
+	tok, err := signIdentityJWT(s.jwtKeySnapshot(), authIdentity{
+		UID:      user.ID,
+		Username: user.Username,
+		Role:     user.Role,
+	})
 	if err != nil {
 		writeErr(w, 500, "token 生成失败")
 		return
 	}
 	setAuthCookies(w, r, tok)
-	writeJSON(w, 200, map[string]any{"ok": true})
+	writeJSON(w, 200, map[string]any{"ok": true, "role": user.Role})
+}
+
+// ensureAdminUser 把旧版单管理员配置迁移成 users 表里的一行。
+// 幂等：只要已有账号就什么都不做，旧密码哈希不会覆盖用户后来改过的密码。
+func (s *Server) ensureAdminUser(pg *db.DB) error {
+	n, err := pg.CountUsers()
+	if err != nil || n > 0 {
+		return err
+	}
+	hash, ok, err := pg.GetSetting(authPassKey)
+	if err != nil {
+		return err
+	}
+	if !ok || hash == "" {
+		return nil
+	}
+	name, err := s.adminUsername(pg)
+	if err != nil {
+		return err
+	}
+	_, err = pg.InsertUserIfAbsent(name, hash, roleAdmin)
+	return err
 }

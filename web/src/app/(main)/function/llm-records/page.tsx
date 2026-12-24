@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import {
-  RadioIcon,
   SearchIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -24,19 +23,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
-import { Card } from "@/components/ui/card";
+import { Deck, DeckCell, DeckGrid, PageHeader, Signal, Toolbar } from "@/components/instrument";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   Select,
   SelectContent,
@@ -112,12 +102,14 @@ function CopyButton({ text }: { text: string }) {
       title={copied ? "已复制" : "复制内容"}
       onClick={copy}
     >
-      {copied ? <CheckIcon className="size-3 text-emerald-600" /> : <CopyIcon className="size-3" />}
+      {copied ? <CheckIcon className="size-3 text-[var(--signal-ok)]" /> : <CopyIcon className="size-3" />}
     </Button>
   );
 }
 
 const PAGE_SIZES = [25, 50, 100];
+// 母板表格列宽：时间 / 任务 / worker / profile / model / 延迟 / tokens / 状态。
+const LLM_COLS = "grid-cols-[7.25rem_4rem_5rem_7rem_9rem_5rem_6.5rem_4.25rem]";
 
 export default function LLMRecordsPage() {
   const [page, setPage] = React.useState(0);
@@ -254,19 +246,41 @@ export default function LLMRecordsPage() {
   const rangeStart = total === 0 ? 0 : page * size + 1;
   const rangeEnd = page * size + records.length;
 
+  const okCount = records.filter((rec) => rec.status === "ok").length;
+  const errCount = records.length - okCount;
+  const avgTokens = records.length
+    ? Math.round(records.reduce((n, rec) => n + rec.input_tokens + rec.output_tokens, 0) / records.length)
+    : 0;
+  const modelCount = new Set(records.map((rec) => rec.model).filter(Boolean)).size;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
-          <RadioIcon className="h-5 w-5 text-muted-foreground" />
-          <h1 className="text-xl font-semibold tracking-tight">LLM 录制</h1>
-          <Badge variant="secondary">{total}</Badge>
-        </div>
-      </div>
+      <PageHeader
+        index="21"
+        channel="LLM / RECORDS"
+        title="LLM 录制"
+        subtitle="每次模型调用的请求、响应与用量，可按任务、会话与模型回溯"
+        meta={
+          <>
+            <Signal tone={recEnabled ? "ok" : "warn"} label={recEnabled ? "录制中" : "未录制"} pulse={recEnabled} />
+            <span className="tech text-[12px] text-muted-foreground tabular-nums">共 {total} 条</span>
+          </>
+        }
+      />
 
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2">
+      <DeckGrid cols={4}>
+        <DeckCell label="记录" value={total} unit="条" hint="当前筛选条件下的调用记录" tone="primary" />
+        <DeckCell
+          label="成功 / 失败"
+          value={`${okCount} / ${errCount}`}
+          hint={`本页 ${records.length} 条`}
+          tone={errCount ? "warn" : "ok"}
+        />
+        <DeckCell label="平均 Token" value={fmtTokens(avgTokens)} hint="本页平均 输入 + 输出" tone="trace" />
+        <DeckCell label="模型" value={modelCount} unit="个" hint="本页涉及的模型" tone="ok" />
+      </DeckGrid>
+
+      <Toolbar className="gap-2">
         <div className="relative max-w-sm flex-1">
           <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -326,7 +340,7 @@ export default function LLMRecordsPage() {
         </Select>
 
         {/* Recording on/off — off means no LLM calls are recorded */}
-        <div className="flex items-center gap-2 rounded-md border px-2.5 py-1">
+        <div className="flex items-center gap-2 border-border/60 border-l pl-2.5">
           <Switch
             id="llm-rec-toggle"
             size="sm"
@@ -345,8 +359,8 @@ export default function LLMRecordsPage() {
           </label>
         </div>
 
-        <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="tabular-nums">
+        <div className="tech ml-auto flex items-center gap-2 text-[12px] text-muted-foreground tabular-nums">
+          <span>
             {rangeStart}–{rangeEnd} / {total}
           </span>
           <Button
@@ -358,7 +372,7 @@ export default function LLMRecordsPage() {
           >
             <ChevronLeftIcon />
           </Button>
-          <span className="tabular-nums">
+          <span>
             {page + 1} / {totalPages}
           </span>
           <Button
@@ -371,120 +385,109 @@ export default function LLMRecordsPage() {
             <ChevronRightIcon />
           </Button>
         </div>
-      </div>
+      </Toolbar>
 
       {/* History table + inline detail (Burp-style split) */}
-      <div className="flex h-[calc(100vh-13rem)] min-h-0 flex-col gap-3">
-        <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-          <div className="min-h-0 flex-1 overflow-auto">
-            <Table>
-              <TableHeader className="sticky top-0 z-10 bg-card">
-                <TableRow>
-                  <TableHead className="w-[130px]">时间</TableHead>
-                  <TableHead className="w-[60px]">任务</TableHead>
-                  <TableHead className="w-[90px]">Worker</TableHead>
-                  <TableHead className="w-[100px]">Profile</TableHead>
-                  <TableHead className="w-[140px]">Model</TableHead>
-                  <TableHead className="w-[70px]">延迟</TableHead>
-                  <TableHead className="w-[90px]">Tokens</TableHead>
-                  <TableHead className="w-[60px]">状态</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {loading && records.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={8} className="py-12 text-center">
-                      <Loader2Icon className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
-                    </TableCell>
-                  </TableRow>
-                ) : records.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={8} className="py-12 text-center text-sm text-muted-foreground">
-                      暂无 LLM 调用记录
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  records.map((rec) => (
-                    <TableRow
-                      key={rec.id}
-                      className={cn(
-                        "cursor-pointer",
-                        selected?.id === rec.id && "bg-accent hover:bg-accent",
-                      )}
-                      onClick={() => setSelected(rec)}
-                    >
-                      <TableCell className="text-xs text-muted-foreground tabular-nums">
-                        {fmtTime(rec.ts)}
-                      </TableCell>
-                      <TableCell className="text-xs font-mono text-muted-foreground">
-                        {rec.task_id ? `#${rec.task_id}` : "-"}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline" className="text-xs font-mono">
-                          {rec.worker || "-"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-xs">{rec.profile_name || "-"}</span>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-xs font-mono">{rec.model || "-"}</span>
-                      </TableCell>
-                      <TableCell>
-                        <span className={cn("text-xs", rec.latency_ms > 30000 && "text-amber-500")}>
-                          {fmtLatency(rec.latency_ms)}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-xs">
-                          {fmtTokens(rec.input_tokens)} / {fmtTokens(rec.output_tokens)}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        {rec.status === "ok" ? (
-                          <Badge variant="secondary" className="text-xs text-emerald-600">OK</Badge>
-                        ) : (
-                          <Badge variant="destructive" className="text-xs">Error</Badge>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <Deck index="02" title="记录" hint={`${records.length} / ${total} 条`}>
+          <div className="max-h-[calc(100vh-28rem)] min-h-[14rem] overflow-auto border border-border/65">
+            <div className="min-w-[60rem]">
+              <div
+                className={cn(
+                  "sticky top-0 z-10 grid items-center gap-3 border-border/60 border-b bg-card/60 px-3 py-1.5",
+                  LLM_COLS,
                 )}
-              </TableBody>
-            </Table>
+              >
+                <span className="mono-label text-[12px]">时间</span>
+                <span className="mono-label text-[12px]">任务</span>
+                <span className="mono-label text-[12px]">执行体</span>
+                <span className="mono-label text-[12px]">配置</span>
+                <span className="mono-label text-[12px]">模型</span>
+                <span className="mono-label text-[12px]">耗时</span>
+                <span className="mono-label text-[12px]">Token</span>
+                <span className="mono-label text-[12px]">状态</span>
+              </div>
+              {loading && records.length === 0 ? (
+                <div className="py-12 text-center">
+                  <Loader2Icon className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+                </div>
+              ) : records.length === 0 ? (
+                <p className="py-12 text-center text-[13px] text-muted-foreground">暂无 LLM 调用记录</p>
+              ) : (
+                <div className="divide-y divide-border/40">
+                  {records.map((rec) => (
+                    <button
+                      key={rec.id}
+                      type="button"
+                      onClick={() => setSelected(rec)}
+                      className={cn(
+                        "grid w-full items-center gap-3 px-3 py-2 text-left transition-colors",
+                        "hover:bg-foreground/[0.035] focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                        selected?.id === rec.id && "bg-primary/[0.06]",
+                        LLM_COLS,
+                      )}
+                    >
+                      <span className="tech truncate text-[12.5px] text-muted-foreground tabular-nums">
+                        {fmtTime(rec.ts)}
+                      </span>
+                      <span className="tech truncate text-[12.5px] text-muted-foreground">
+                        {rec.task_id ? `#${rec.task_id}` : "-"}
+                      </span>
+                      <span className="tech truncate text-[12.5px] text-muted-foreground">{rec.worker || "-"}</span>
+                      <span className="truncate text-[12.5px] text-muted-foreground">{rec.profile_name || "-"}</span>
+                      <span className="truncate font-mono text-[13px]">{rec.model || "-"}</span>
+                      <span
+                        className="readout text-[12.5px]"
+                        style={{ color: rec.latency_ms > 30000 ? "var(--signal-warn)" : undefined }}
+                      >
+                        {fmtLatency(rec.latency_ms)}
+                      </span>
+                      <span className="tech truncate text-[12.5px] text-muted-foreground tabular-nums">
+                        {fmtTokens(rec.input_tokens)} / {fmtTokens(rec.output_tokens)}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          className="size-1.5 shrink-0"
+                          style={{ background: rec.status === "ok" ? "var(--signal-ok)" : "var(--signal-bad)" }}
+                        />
+                        <span
+                          className="tech text-[12px]"
+                          style={{ color: rec.status === "ok" ? "var(--signal-ok)" : "var(--signal-bad)" }}
+                        >
+                          {rec.status === "ok" ? "OK" : "Error"}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </Card>
+        </Deck>
 
         {/* Inline detail panel */}
         {selected && (
-          <Card className="flex h-[42%] min-h-0 flex-col overflow-hidden py-0">
+          <div className="flex h-[42vh] min-h-[16rem] flex-col overflow-hidden border border-border/65">
             {/* Detail header */}
-            <div className="flex items-center gap-2 border-b px-3 py-2">
-              <Badge variant="outline" className="text-xs font-mono">
-                #{selected.id}
-              </Badge>
-              <Badge variant="outline" className="text-xs font-mono">
-                {selected.profile_name || "-"}
-              </Badge>
-              <Badge variant="outline" className="text-xs font-mono">
-                {selected.model || "-"}
-              </Badge>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-border/60 border-b px-3 py-2">
+              <span className="index-num text-[12px]">#{selected.id}</span>
+              <span className="tech text-[12px] text-muted-foreground">{selected.profile_name || "-"}</span>
+              <span className="tech text-[12.5px]">{selected.model || "-"}</span>
               {selected.task_id && (
-                <Badge variant="outline" className="text-xs font-mono">
-                  任务 #{selected.task_id}
-                </Badge>
+                <span className="tech text-[12px] text-muted-foreground">任务 #{selected.task_id}</span>
               )}
-              <span className="text-xs text-muted-foreground">
-                {fmtTime(selected.ts)}
-              </span>
-              <span className={cn("text-xs", selected.latency_ms > 30000 && "text-amber-500")}>
+              <span className="tech text-[12px] text-muted-foreground tabular-nums">{fmtTime(selected.ts)}</span>
+              <span
+                className="readout text-[12.5px]"
+                style={{ color: selected.latency_ms > 30000 ? "var(--signal-warn)" : undefined }}
+              >
                 {fmtLatency(selected.latency_ms)}
               </span>
-              {selected.status === "ok" ? (
-                <Badge variant="secondary" className="text-xs text-emerald-600">OK</Badge>
-              ) : (
-                <Badge variant="destructive" className="text-xs">Error</Badge>
-              )}
+              <Signal
+                tone={selected.status === "ok" ? "ok" : "bad"}
+                label={selected.status === "ok" ? "成功" : "失败"}
+                pulse={false}
+              />
               {/* 原文视图开关。旧记录没有原文，此时禁用而非静默回退，避免看着像
                   「原文与解析一致」。 */}
               <Button
@@ -506,11 +509,11 @@ export default function LLMRecordsPage() {
                 <XIcon />
               </Button>
             </div>
-            {/* Request / Response split */}
-            <div className="grid min-h-0 flex-1 grid-cols-2 divide-x">
+            {/* Request / Response split：两块等宽正文，直接铺在底板上 */}
+            <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-border/50">
               <div className="flex min-h-0 min-w-0 flex-col">
-                <div className="flex items-center gap-2 border-b py-0.5 pr-1.5 pl-3 text-[11px] font-medium text-muted-foreground">
-                  <span>Request{showRaw && " · 原文"}</span>
+                <div className="flex items-center gap-2 border-border/50 border-b py-1 pr-1.5 pl-3">
+                  <span className="mono-label text-[12px]">Request{showRaw && " · 原文"}</span>
                   <CopyButton text={reqText || ""} />
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto">
@@ -520,15 +523,18 @@ export default function LLMRecordsPage() {
                       加载…
                     </div>
                   ) : (
-                    <pre className="p-3 font-mono text-xs break-all whitespace-pre-wrap">
+                    <pre
+                      className="min-h-full p-3 font-mono text-[13px] break-all whitespace-pre-wrap"
+                      style={{ background: "color-mix(in oklch, var(--foreground) 4%, transparent)" }}
+                    >
                       {reqText || "（空）"}
                     </pre>
                   )}
                 </div>
               </div>
               <div className="flex min-h-0 min-w-0 flex-col">
-                <div className="flex items-center gap-2 border-b py-0.5 pr-1.5 pl-3 text-[11px] font-medium text-muted-foreground">
-                  <span>Response{showRaw && " · 原文（SSE）"}</span>
+                <div className="flex items-center gap-2 border-border/50 border-b py-1 pr-1.5 pl-3">
+                  <span className="mono-label text-[12px]">Response{showRaw && " · 原文（SSE）"}</span>
                   <CopyButton text={respText || ""} />
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto">
@@ -538,17 +544,20 @@ export default function LLMRecordsPage() {
                       加载…
                     </div>
                   ) : (
-                    <pre className={cn(
-                      "p-3 font-mono text-xs break-all whitespace-pre-wrap",
-                      selected.status !== "ok" && "text-red-600 dark:text-red-400",
-                    )}>
+                    <pre
+                      className={cn(
+                        "min-h-full p-3 font-mono text-[13px] break-all whitespace-pre-wrap",
+                        selected.status !== "ok" && "text-[var(--signal-bad)]",
+                      )}
+                      style={{ background: "color-mix(in oklch, var(--foreground) 4%, transparent)" }}
+                    >
                       {respText || "（空）"}
                     </pre>
                   )}
                 </div>
               </div>
             </div>
-          </Card>
+          </div>
         )}
       </div>
 

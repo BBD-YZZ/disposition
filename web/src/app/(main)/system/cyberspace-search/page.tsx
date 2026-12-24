@@ -18,7 +18,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -63,9 +62,9 @@ const timeFormat = new Intl.DateTimeFormat("zh-CN", {
 });
 
 const testStatus = {
-  passed: { label: "通过", className: "border-emerald-500/50 text-emerald-700 dark:text-emerald-400" },
+  passed: { label: "通过", className: "border-[var(--signal-ok)]/50 text-[var(--signal-ok)]" },
   failed: { label: "失败", className: "border-destructive/50 text-destructive" },
-  unverified: { label: "未验证", className: "border-amber-500/50 text-amber-700 dark:text-amber-400" },
+  unverified: { label: "未验证", className: "border-[var(--signal-warn)]/50 text-[var(--signal-warn)]" },
 };
 
 function testPlaceholder(provider: CyberspaceSearchProvider, testing: boolean) {
@@ -76,33 +75,6 @@ function testPlaceholder(provider: CyberspaceSearchProvider, testing: boolean) {
     return provider.configured ? "已跳过 · 已停用" : "已跳过";
   }
   return testing ? "测试中" : "尚未测试";
-}
-
-function TestResult({ provider, testing }: { provider: CyberspaceSearchProvider; testing: boolean }) {
-  const test = provider.configured && provider.enabled && !testing ? provider.test : undefined;
-  const status = test ? testStatus[test.status] : undefined;
-  return (
-    <div className="space-y-1 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <div className="flex min-h-5 min-w-0 items-center gap-2">
-          <span className="shrink-0 text-muted-foreground">最近连接测试</span>
-          {status ? (
-            <Badge variant="outline" className={status.className}>
-              {status.label}
-            </Badge>
-          ) : (
-            <span className="min-w-0 text-muted-foreground">{testPlaceholder(provider, testing)}</span>
-          )}
-        </div>
-        {test && (
-          <time className="ml-auto shrink-0 text-muted-foreground tabular-nums" dateTime={test.tested_at}>
-            {timeFormat.format(new Date(test.tested_at))}
-          </time>
-        )}
-      </div>
-      {test?.reason && <p className="text-muted-foreground">{reasons[test.reason] ?? "检查未完成"}</p>}
-    </div>
-  );
 }
 
 function ProviderCard({
@@ -125,67 +97,70 @@ function ProviderCard({
   const manualFingerprintCapabilities = Array.isArray(provider.manual_fingerprint_capabilities)
     ? provider.manual_fingerprint_capabilities
     : [];
+  const stateText = !provider.configured ? "未配置" : provider.enabled ? "已启用" : "已配置 · 已停用";
+  const test = provider.configured && provider.enabled && !testing ? provider.test : undefined;
+  const testState = test ? testStatus[test.status] : undefined;
   return (
-    <li className="flex min-w-0">
-      <Card className="min-w-0 flex-1 gap-0 py-4 transition-shadow hover:ring-foreground/20">
-        <CardContent className="flex flex-1 flex-col gap-3 px-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <ProviderLogo id={provider.id} />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                <h2 className="font-medium text-sm">{provider.name}</h2>
-                <Badge
-                  variant="outline"
-                  className={
-                    provider.configured && provider.enabled
-                      ? "border-emerald-500/50 text-emerald-700 dark:text-emerald-400"
-                      : "border-muted-foreground/40 text-muted-foreground"
-                  }
-                >
-                  {provider.configured && provider.enabled && "已启用"}
-                  {provider.configured && !provider.enabled && "已配置 · 已停用"}
-                  {!provider.configured && "未配置"}
-                </Badge>
-              </div>
-              <p className="mt-0.5 flex flex-wrap gap-x-2 text-muted-foreground text-xs">
-                <span className="font-mono">{provider.credential}</span>
-                <span>
-                  {[
-                    discoveryCapabilities.length > 0 && `自动发现：${discoveryCapabilities.join("、")}`,
-                    provider.asset_lookup_supported && "任务资产核验",
-                    manualFingerprintCapabilities.length > 0 && `人工核验：${manualFingerprintCapabilities.join("、")}`,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ") || "仅连接测试"}
-                </span>
-              </p>
-            </div>
-          </div>
-          <TestResult provider={provider} testing={testing} />
-          <div className="mt-auto grid grid-cols-2 gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label={`配置 ${provider.name}`}
-              disabled={testing || Boolean(switching)}
-              onClick={onEdit}
-            >
-              配置
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label={`${toggleLabel} ${provider.name}`}
-              aria-busy={pending}
-              disabled={!provider.configured || Boolean(switching) || (testing && !provider.enabled)}
-              onClick={onToggle}
-            >
-              {pending && <Loader2Icon className="animate-spin" />}
-              {toggleLabel}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+    <li className="flex min-w-0 items-start gap-3 py-3">
+      <ProviderLogo id={provider.id} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <h2 className="font-medium text-[13.5px]">{provider.name}</h2>
+          <span className="text-[12px] text-muted-foreground">{stateText}</span>
+          <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground">
+            {testState ? (
+              <Badge variant="outline" className={testState.className}>
+                {testState.label}
+              </Badge>
+            ) : (
+              <span>{testPlaceholder(provider, testing)}</span>
+            )}
+            {test && (
+              <time className="tabular-nums" dateTime={test.tested_at}>
+                {timeFormat.format(new Date(test.tested_at))}
+              </time>
+            )}
+          </span>
+        </div>
+        <p className="mt-0.5 flex flex-wrap gap-x-2 text-[12.5px] text-muted-foreground">
+          <span className="font-mono">{provider.credential}</span>
+          <span>
+            {[
+              discoveryCapabilities.length > 0 && `自动发现：${discoveryCapabilities.join("、")}`,
+              provider.asset_lookup_supported && "任务资产核验",
+              manualFingerprintCapabilities.length > 0 && `人工核验：${manualFingerprintCapabilities.join("、")}`,
+            ]
+              .filter(Boolean)
+              .join(" · ") || "仅连接测试"}
+          </span>
+        </p>
+        {test?.reason && (
+          <p className="mt-1 text-[12px] text-muted-foreground">{reasons[test.reason] ?? "检查未完成"}</p>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={`配置 ${provider.name}`}
+          disabled={testing || Boolean(switching)}
+          onClick={onEdit}
+        >
+          配置
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-16"
+          aria-label={`${toggleLabel} ${provider.name}`}
+          aria-busy={pending}
+          disabled={!provider.configured || Boolean(switching) || (testing && !provider.enabled)}
+          onClick={onToggle}
+        >
+          {pending && <Loader2Icon className="animate-spin" />}
+          {toggleLabel}
+        </Button>
+      </div>
     </li>
   );
 }
@@ -463,7 +438,7 @@ export default function CyberspaceSearchPage() {
         </div>
       ) : (
         <ul
-          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+          className="divide-y divide-border/50 border-border/60 border-t"
           aria-label="搜索引擎配置"
           aria-live="polite"
           aria-busy={testing}

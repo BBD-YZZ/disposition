@@ -5,25 +5,25 @@ export type Tone = "neutral" | "blue" | "green" | "amber" | "red" | "rose" | "vi
 
 export const toneClasses: Record<Tone, string> = {
   neutral: "bg-muted text-muted-foreground border-transparent",
-  blue: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/20",
-  green: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
-  amber: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/20",
-  red: "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/20",
+  blue: "bg-[var(--signal-trace)]/10 text-[var(--signal-trace)] border-[var(--signal-trace)]/30",
+  green: "bg-[var(--signal-ok)]/10 text-[var(--signal-ok)] border-[var(--signal-ok)]/30",
+  amber: "bg-[var(--signal-warn)]/12 text-[var(--signal-warn)] border-[var(--signal-warn)]/30",
+  red: "bg-[var(--signal-bad)]/10 text-[var(--signal-bad)] border-[var(--signal-bad)]/30",
   // rose 用作「严重」——实心高强调,视觉上明显高于「高危」的软红描边。
-  rose: "bg-rose-600 text-white border-rose-600 dark:bg-rose-600 dark:text-white",
-  violet: "bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-500/20",
-  slate: "bg-slate-500/15 text-slate-600 dark:text-slate-400 border-slate-500/20",
+  rose: "bg-[var(--signal-bad)] text-white border-[var(--signal-bad)]",
+  violet: "bg-[var(--signal-trace)]/14 text-[var(--signal-trace)] border-[var(--signal-trace)]/28",
+  slate: "bg-muted text-muted-foreground border-border",
 };
 
 export const toneDot: Record<Tone, string> = {
   neutral: "bg-muted-foreground",
-  blue: "bg-blue-500",
-  green: "bg-emerald-500",
-  amber: "bg-amber-500",
-  red: "bg-red-500",
+  blue: "bg-[var(--signal-trace)]",
+  green: "bg-[var(--signal-ok)]",
+  amber: "bg-[var(--signal-warn)]",
+  red: "bg-[var(--signal-bad)]",
   rose: "bg-white",
-  violet: "bg-violet-500",
-  slate: "bg-slate-500",
+  violet: "bg-[var(--signal-trace)]",
+  slate: "bg-muted-foreground",
 };
 
 interface StatusMeta {

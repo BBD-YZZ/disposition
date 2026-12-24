@@ -9,10 +9,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn, copyText } from "@/lib/utils";
 
 function statusTone(status: number) {
-  if (status >= 500) return "text-red-500";
-  if (status >= 400) return "text-amber-500";
-  if (status >= 300) return "text-blue-500";
-  if (status >= 200) return "text-emerald-500";
+  if (status >= 500) return "text-[var(--signal-bad)]";
+  if (status >= 400) return "text-[var(--signal-warn)]";
+  if (status >= 300) return "text-[var(--signal-trace)]";
+  if (status >= 200) return "text-[var(--signal-ok)]";
   return "text-muted-foreground";
 }
 

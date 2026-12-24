@@ -1,15 +1,18 @@
 "use client";
 
 import * as React from "react";
-import type { Graph as G6Graph } from "@antv/g6";
 import {
   AppWindow,
   Building2,
   Globe,
   Link2,
   type LucideIcon,
+  Maximize2,
+  Pause,
+  Play,
   Radio,
   RefreshCw,
+  RotateCcw,
   Server,
   Waypoints,
 } from "lucide-react";
@@ -18,19 +21,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { api } from "@/lib/api";
 import type { CoverageAssetRef, CoverageAssetRefs, CoverageGraphEdge, CoverageGraphNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+import { NEBULA_DARK, NebulaCanvas, type NebulaNodeInput, type NebulaSceneNode } from "./coverage-nebula";
+
 // 每个父节点下、同一类型的子节点默认展示的数量；超出折叠，"展示更多"每次再拉这么多。
-const FOLD_LIMIT = 20;
-const FOLD_STEP = 20;
+const FOLD_LIMIT = 8;
+const FOLD_STEP = 8;
 
 type Kind = CoverageGraphNode["kind"];
 
@@ -46,45 +46,7 @@ const kindMeta: Record<Kind, KindMeta> = {
   endpoint: { label: "端点", icon: Link2, iconBg: "bg-rose-500", hex: "#f43f5e", size: 20 },
 };
 
-// G6 节点图标用平台一致的 lucide 图标：把 lucide 的 SVG 路径（v1.22）渲染成白色描边的
-// data URI，作为节点 iconSrc（白色在实色/灰色底上都清晰）。手写内嵌，避免 react-dom/server
-// 在 React19/Next 客户端打包的问题。
-function svgUri(inner: string, filled = false): string {
-  const attrs = filled
-    ? 'fill="#fff" stroke="none"'
-    : 'fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${attrs}>${inner}</svg>`;
-  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
-}
-
-const KIND_ICON: Record<Kind, string> = {
-  company: svgUri(
-    '<path d="M10 12h4"/><path d="M10 8h4"/><path d="M14 21v-3a2 2 0 0 0-4 0v3"/><path d="M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"/><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/>',
-  ),
-  root_domain: svgUri(
-    '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
-  ),
-  subdomain: svgUri(
-    '<path d="m10.586 5.414-5.172 5.172"/><path d="m18.586 13.414-5.172 5.172"/><path d="M6 12h12"/><circle cx="12" cy="20" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="20" cy="12" r="2"/><circle cx="4" cy="12" r="2"/>',
-  ),
-  ip: svgUri(
-    '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>',
-  ),
-  service: svgUri(
-    '<path d="M16.247 7.761a6 6 0 0 1 0 8.478"/><path d="M19.075 4.933a10 10 0 0 1 0 14.134"/><path d="M4.925 19.067a10 10 0 0 1 0-14.134"/><path d="M7.753 16.239a6 6 0 0 1 0-8.478"/><circle cx="12" cy="12" r="2"/>',
-  ),
-  app: svgUri(
-    '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>',
-  ),
-  endpoint: svgUri(
-    '<path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/>',
-  ),
-};
-
-const FOLD_ICON = svgUri(
-  '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
-  true,
-);
+const kindHex = (kind: string) => kindMeta[kind as Kind]?.hex ?? "#64748b";
 
 // ---------------------------------------------------------------------------
 // Folding: full graph → currently-visible node/edge set (自顶向下级联折叠)。
@@ -174,25 +136,7 @@ function computeVisible(
   return { renderNodes, renderEdges };
 }
 
-// ---------------------------------------------------------------------------
-// G6 数据映射。自定义字段放节点顶层（G6 v5 官方 force 示例约定：style/layout 回调直接读 d.<field>）。
-// ---------------------------------------------------------------------------
-type G6NodeDatum = {
-  id: string;
-  kind: Kind;
-  fold: boolean;
-  tested: boolean;
-  inScope: boolean;
-  lbl: string;
-  size: number;
-};
-
-function trunc(s: string, n = 26): string {
-  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
-}
-
 // 图里的节点文案：服务不显示完整 URL，只显示 端口·标题·状态码；端点只显示 path。
-// 其余类型沿用后端给的 label。
 function graphLabel(n: CoverageGraphNode): string {
   if (n.kind === "service") {
     const parts: string[] = [];
@@ -209,48 +153,6 @@ function graphLabel(n: CoverageGraphNode): string {
     }
   }
   return n.label;
-}
-
-function toG6Nodes(renderNodes: RenderNode[]): G6NodeDatum[] {
-  return renderNodes.map((rn) => {
-    if (rn.fold) {
-      return {
-        id: rn.key,
-        kind: rn.kind,
-        fold: true,
-        tested: false,
-        inScope: false,
-        lbl: `还有 ${rn.hidden.length} 个${kindMeta[rn.kind].label}`,
-        size: 24,
-      };
-    }
-    return {
-      id: rn.key,
-      kind: rn.kind,
-      fold: false,
-      tested: rn.node.tested,
-      inScope: rn.node.in_scope,
-      lbl: trunc(graphLabel(rn.node) || kindMeta[rn.kind].label),
-      size: kindMeta[rn.kind].size,
-    };
-  });
-}
-
-// G6 的类型把自定义字段归在 data 下，但官方 force 示例（及运行时）按顶层读 d.<field>。
-// 回调形参用 unknown 满足 G6 签名，内部用 nd() 强转回我们的顶层结构。
-const nd = (d: unknown) => d as G6NodeDatum;
-
-// 已测=实色高亮；范围内未测=灰；范围外/折叠=更淡的灰 + 虚线描边。
-function nodeFill(d: G6NodeDatum): string {
-  if (d.fold) return "#f1f5f9";
-  if (!d.inScope) return "#e2e8f0";
-  if (d.tested) return kindMeta[d.kind].hex;
-  return "#94a3b8";
-}
-function nodeStroke(d: G6NodeDatum): string {
-  if (d.fold || !d.inScope) return "#94a3b8";
-  if (d.tested) return "#0f766e";
-  return "#64748b";
 }
 
 // ---------------------------------------------------------------------------
@@ -350,12 +252,12 @@ function AssetSheet({
                   <DetailRow label="测试状态">
                     {node.in_scope ? (
                       node.tested ? (
-                        <span className="text-emerald-600 dark:text-emerald-400">已测试</span>
+                        <span className="text-[var(--signal-ok)]">已测试</span>
                       ) : (
-                        <span className="text-neutral-500">未测试</span>
+                        <span className="text-muted-foreground">未测试</span>
                       )
                     ) : (
-                      <span className="text-neutral-400">范围外（连接节点）</span>
+                      <span className="text-muted-foreground">范围外（连接节点）</span>
                     )}
                   </DetailRow>
                   <DetailRow label="域名">{node.domain}</DetailRow>
@@ -416,7 +318,7 @@ function FoldSheet({
               <SheetTitle className="text-base">
                 未展示的{meta.label}（{fold.hidden.length}）
               </SheetTitle>
-              <p className="text-muted-foreground text-xs">已测优先展示。点「展示更多」把下一批拉进图里。</p>
+              <p className="text-muted-foreground text-xs">已测优先展示。点「展示更多」把下一批拉进星云。</p>
             </SheetHeader>
             <ScrollArea className="min-h-0 flex-1">
               <div className="flex flex-col gap-1 p-3">
@@ -455,33 +357,43 @@ function FoldSheet({
   );
 }
 
+/** 底部读数格：标签 + 数字，用于星云下方的覆盖概览条（面板恒为深空底，故固定浅色字）。 */
+function Readout({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "ok" | "warn" }) {
+  return (
+    <div className="flex min-w-[74px] flex-col items-center gap-1 px-4 py-0.5">
+      <span className="text-[10px] tracking-[0.16em] text-slate-500 uppercase">{label}</span>
+      <span
+        className={cn(
+          "readout text-lg leading-none tabular-nums text-slate-100",
+          tone === "ok" && "text-emerald-400",
+          tone === "warn" && "text-amber-400",
+        )}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; coverageEnabled?: boolean }) {
-  const [data, setData] = React.useState<{
-    nodes: CoverageGraphNode[];
-    edges: CoverageGraphEdge[];
-  } | null>(null);
+  const [data, setData] = React.useState<{ nodes: CoverageGraphNode[]; edges: CoverageGraphEdge[] } | null>(null);
   const [expanded, setExpanded] = React.useState<Map<string, number>>(new Map());
   const [selectedAsset, setSelectedAsset] = React.useState<CoverageGraphNode | null>(null);
   const [selectedFoldId, setSelectedFoldId] = React.useState<string | null>(null);
+  const [hover, setHover] = React.useState<{ node: NebulaSceneNode; x: number; y: number } | null>(null);
   const [loading, setLoading] = React.useState(true);
-
-  const containerRef = React.useRef<HTMLDivElement>(null);
-  const graphRef = React.useRef<G6Graph | null>(null);
-  // click 处理需要最新的 key→RenderNode 映射（G6 事件回调闭包外读 ref）。
-  const renderMapRef = React.useRef<Map<string, RenderNode>>(new Map());
-  const gDataRef = React.useRef<{ nodes: G6NodeDatum[]; edges: { source: string; target: string }[] }>({
-    nodes: [],
-    edges: [],
-  });
+  const [autoRotate, setAutoRotate] = React.useState(true);
+  const [zoomSignal, setZoomSignal] = React.useState(0);
+  const [resetSignal, setResetSignal] = React.useState(0);
+  const wrapRef = React.useRef<HTMLDivElement>(null);
 
   const fetchGraph = React.useCallback(() => {
     setLoading(true);
     api
       .taskCoverageGraph(taskId)
       .then((g) => {
-        // 资产覆盖度功能关闭(B1)：仍出图(范围内资产/company 关联依旧可见)，但抹平
-        // tested 状态——不显示测试进度、不做已测高亮。
+        // 资产覆盖度功能关闭(B1)：仍出图，但抹平 tested 状态——不显示测试进度、不做已测高亮。
         const nodes = coverageEnabled ? (g.nodes ?? []) : (g.nodes ?? []).map((n) => ({ ...n, tested: false }));
         setData({ nodes, edges: g.edges ?? [] });
       })
@@ -503,117 +415,44 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
     [data, expanded],
   );
 
-  // 结构签名：只在可见节点/边集合变化时重建图 + 重跑布局，避免无谓抖动。
-  const sig = React.useMemo(
-    () =>
-      `${renderNodes.map((n) => `${n.key}:${n.fold ? "f" : n.node.tested ? "t" : "u"}`).sort().join(",")}|${renderEdges.length}`,
-    [renderNodes, renderEdges],
-  );
-
-  // 维护 gDataRef + renderMapRef（供事件与图数据应用读取）。
-  gDataRef.current = {
-    nodes: toG6Nodes(renderNodes),
-    edges: renderEdges.map((e) => ({ source: e.src, target: e.dst })),
-  };
-  const rmap = new Map<string, RenderNode>();
-  for (const rn of renderNodes) rmap.set(rn.key, rn);
-  renderMapRef.current = rmap;
-
-  const applyData = React.useCallback(() => {
-    const graph = graphRef.current;
-    if (!graph || graph.destroyed) return;
-    graph.setData(gDataRef.current);
-    // render() 异步跑 d3-force 布局;若组件在布局落地前被卸载/销毁,g6 会在已清空的
-    // context 上访问 transform 抛错(见 runtime/layout transformDataAfterLayout)。这是纯
-    // teardown 竞态,吞掉它,不影响功能;真正的渲染错误(图未销毁)仍打日志。
-    void graph.render().catch((err) => {
-      if (!graph.destroyed) console.error("[coverage-graph] render:", err);
+  const nebulaNodes = React.useMemo<NebulaNodeInput[]>(() => {
+    const parentOf = new Map<string, string>();
+    for (const e of renderEdges) if (!parentOf.has(e.src)) parentOf.set(e.src, e.dst);
+    return renderNodes.map((rn) => {
+      const label = rn.fold ? `还有 ${rn.hidden.length} 个${kindMeta[rn.kind].label}` : graphLabel(rn.node) || kindMeta[rn.kind].label;
+      return {
+        key: rn.key,
+        label,
+        kind: rn.kind,
+        tested: rn.fold ? false : rn.node.tested,
+        inScope: rn.fold ? false : rn.node.in_scope,
+        fold: rn.fold,
+        count: rn.fold ? rn.hidden.length : undefined,
+        parentKey: parentOf.get(rn.key) ?? null,
+      };
     });
+  }, [renderNodes, renderEdges]);
+
+  const renderMap = React.useMemo(() => {
+    const m = new Map<string, RenderNode>();
+    for (const rn of renderNodes) m.set(rn.key, rn);
+    return m;
+  }, [renderNodes]);
+
+  const handleHover = React.useCallback((node: NebulaSceneNode | null, pos?: { x: number; y: number }) => {
+    setHover(node && pos ? { node, x: pos.x, y: pos.y } : null);
   }, []);
 
-  // 建图（一次）。动态 import 避开 SSR/静态导出期的 window 依赖。
-  React.useEffect(() => {
-    let destroyed = false;
-    let graph: G6Graph | null = null;
-    void (async () => {
-      const { Graph } = await import("@antv/g6");
-      if (destroyed || !containerRef.current) return;
-      graph = new Graph({
-        container: containerRef.current,
-        autoResize: true,
-        autoFit: "view",
-        background: "#f0f2f7",
-        node: {
-          style: {
-            size: (d: unknown) => nd(d).size,
-            fill: (d: unknown) => nodeFill(nd(d)),
-            stroke: (d: unknown) => nodeStroke(nd(d)),
-            lineWidth: (d: unknown) => (nd(d).fold || !nd(d).inScope ? 1 : 1.5),
-            lineDash: (d: unknown) => (nd(d).fold || !nd(d).inScope ? [3, 3] : [0]),
-            iconSrc: (d: unknown) => (nd(d).fold ? FOLD_ICON : KIND_ICON[nd(d).kind]),
-            iconWidth: (d: unknown) => Math.max(12, nd(d).size * 0.55),
-            iconHeight: (d: unknown) => Math.max(12, nd(d).size * 0.55),
-            labelText: (d: unknown) => nd(d).lbl,
-            labelFontSize: 10,
-            labelPlacement: "bottom",
-            labelFill: "#475569",
-            labelBackground: true,
-            labelBackgroundFill: "rgba(255,255,255,0.75)",
-            labelBackgroundRadius: 3,
-            labelPadding: [1, 3],
-          },
-        },
-        edge: {
-          style: { stroke: "#cbd5e1", lineWidth: 1, endArrow: false },
-        },
-        layout: {
-          type: "d3-force",
-          collide: { radius: (d: unknown) => (nd(d).size ? nd(d).size : 20) + 8 },
-          link: {
-            distance: (edge: unknown) => {
-              // 顶层（公司/根域名）离子节点远一点，叶子近一点。edge.source 可能是 id 或已解析节点。
-              const s = (edge as { source: string | { id?: string } }).source;
-              const srcId = typeof s === "string" ? s : (s?.id ?? "");
-              const src = renderMapRef.current.get(srcId);
-              const k = src && !src.fold ? src.kind : "endpoint";
-              return k === "company" || k === "root_domain" ? 120 : 60;
-            },
-          },
-          manyBody: {
-            strength: (d: unknown) => (nd(d).kind === "endpoint" || nd(d).fold ? -60 : -200),
-          },
-        },
-        behaviors: ["drag-element-force", "drag-canvas", "zoom-canvas"],
-      });
-      graph.on("node:click", (evt: unknown) => {
-        const id = (evt as { target?: { id?: string } }).target?.id;
-        if (!id) return;
-        const rn = renderMapRef.current.get(id);
-        if (!rn) return;
-        if (rn.fold) setSelectedFoldId(rn.key);
-        else setSelectedAsset(rn.node);
-      });
-      graphRef.current = graph;
-      applyData();
-    })();
-    return () => {
-      destroyed = true;
-      // 先停布局再销毁:尽量缩短"布局在飞、context 被清空"的竞态窗口。
-      try {
-        graph?.stopLayout();
-      } catch {
-        /* 图可能尚未建成或已无布局上下文 */
-      }
-      graph?.destroy();
-      graphRef.current = null;
-    };
-  }, [applyData]);
-
-  // 可见集合变化 → 重新灌数据 + 布局。sig 只作为重排触发器（applyData 读 gDataRef）。
-  // biome-ignore lint/correctness/useExhaustiveDependencies: sig 是刻意的重排触发依赖
-  React.useEffect(() => {
-    applyData();
-  }, [sig, applyData]);
+  const handlePick = React.useCallback(
+    (node: NebulaSceneNode) => {
+      const rn = renderMap.get(node.key);
+      if (!rn) return;
+      setHover(null);
+      if (rn.fold) setSelectedFoldId(rn.key);
+      else setSelectedAsset(rn.node);
+    },
+    [renderMap],
+  );
 
   const showMore = React.useCallback((groupId: string) => {
     setExpanded((prev) => {
@@ -634,65 +473,180 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
   const total = data?.nodes.length ?? 0;
   const tested = data?.nodes.filter((n) => n.in_scope && n.tested).length ?? 0;
   const inScope = data?.nodes.filter((n) => n.in_scope).length ?? 0;
+  const pct = inScope > 0 ? Math.round((tested / inScope) * 100) : 0;
+
+  const hoverMeta = hover ? kindMeta[hover.node.kind as Kind] : null;
 
   return (
-    <div className="relative h-full w-full">
-      <div ref={containerRef} className="h-full w-full" />
+    <div ref={wrapRef} className="relative h-full w-full overflow-hidden bg-[#020617]">
+      {/* 深空底色 + 网格 + 角落准星：这块可视化恒为深空，避免浅色主题下星云发灰。 */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background: "radial-gradient(ellipse 58% 56% at 50% 50%, rgba(14,116,144,0.3), #020617 74%)",
+        }}
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          backgroundImage:
+            "linear-gradient(rgba(56,189,248,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(56,189,248,0.07) 1px, transparent 1px)",
+          backgroundSize: "56px 56px",
+          maskImage: "radial-gradient(ellipse at center, black 22%, transparent 74%)",
+          WebkitMaskImage: "radial-gradient(ellipse at center, black 22%, transparent 74%)",
+        }}
+      />
+      <span aria-hidden className="pointer-events-none absolute top-1 left-1 size-3 border-cyan-400/50 border-t border-l" />
+      <span aria-hidden className="pointer-events-none absolute top-1 right-1 size-3 border-cyan-400/50 border-t border-r" />
+      <span aria-hidden className="pointer-events-none absolute bottom-1 left-1 size-3 border-cyan-400/50 border-b border-l" />
+      <span aria-hidden className="pointer-events-none absolute right-1 bottom-1 size-3 border-cyan-400/50 border-r border-b" />
 
-      {/* 图例 + 统计 + 刷新（叠加层） */}
-      <div className="bg-card/95 pointer-events-auto absolute top-3 left-3 flex max-w-[340px] flex-col gap-2.5 rounded-lg border p-3 text-xs shadow-sm backdrop-blur">
-        <div className="flex items-center justify-between gap-3">
-          {total > 0 ? (
-            <span className="text-muted-foreground">
-              范围内 <span className="text-foreground font-semibold tabular-nums">{inScope}</span>
-              {coverageEnabled && (
-                <>
-                  {" "}
-                  · 已测{" "}
-                  <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{tested}</span>
-                </>
-              )}
+      {nebulaNodes.length > 0 && (
+        <NebulaCanvas
+          nodes={nebulaNodes}
+          palette={NEBULA_DARK}
+          kindHex={kindHex}
+          selectedKey={selectedAsset?.key ?? selectedFoldId}
+          onPick={handlePick}
+          onHover={handleHover}
+          autoRotate={autoRotate}
+          zoomSignal={zoomSignal}
+          resetSignal={resetSignal}
+        />
+      )}
+
+      {nebulaNodes.length === 0 && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center">
+          <span className="tech text-[11px] tracking-[0.24em] text-slate-500">ASSET COVERAGE</span>
+          <p className="text-sm text-slate-400">{loading ? "正在构建覆盖星云…" : "暂无范围内资产（先锚定任务范围）"}</p>
+        </div>
+      )}
+
+      {/* 左上标题 + 图例 */}
+      <div className="pointer-events-none absolute top-4 left-4 flex max-w-[340px] flex-col gap-2">
+        <div>
+          <span className="tech text-[10px] tracking-[0.28em] text-cyan-300/80">ASSET COVERAGE</span>
+          <div className="mt-0.5 flex items-center gap-2">
+            <h3 className="text-base font-semibold tracking-tight text-slate-100">资产覆盖星云</h3>
+            <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+              <span className={cn("size-1.5 rounded-full", loading ? "animate-pulse bg-amber-400" : "bg-emerald-400")} />
+              {loading ? "同步中" : "已同步"}
             </span>
-          ) : (
-            <span className="text-muted-foreground">{loading ? "加载中…" : "暂无范围内资产（先锚定任务范围）"}</span>
-          )}
-          <Button variant="ghost" size="icon" className="size-6" onClick={fetchGraph} title="刷新">
-            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-          </Button>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-x-3 gap-y-1.5">
-          {(Object.keys(kindMeta) as Kind[]).map((k) => {
-            const m = kindMeta[k];
-            const Icon = m.icon;
-            return (
-              <span key={k} className="text-foreground inline-flex items-center gap-1.5">
-                <span className={cn("flex size-4 items-center justify-center rounded", m.iconBg)}>
-                  <Icon className="size-2.5 text-white" />
-                </span>
-                {m.label}
-              </span>
-            );
-          })}
-        </div>
-        <div className="border-border/60 text-muted-foreground flex flex-wrap gap-x-3 gap-y-1.5 border-t pt-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+          {(Object.keys(kindMeta) as Kind[]).map((k) => (
+            <span key={k} className="inline-flex items-center gap-1.5">
+              <span className="size-1.5 rounded-full" style={{ background: kindMeta[k].hex, boxShadow: `0 0 6px ${kindMeta[k].hex}` }} />
+              {kindMeta[k].label}
+            </span>
+          ))}
           {coverageEnabled && (
             <>
               <span className="inline-flex items-center gap-1.5">
-                <span className="size-3 rounded-full bg-emerald-500" /> 已测（高亮）
+                <span className="size-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" /> 已测
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="size-3 rounded-full bg-neutral-400" /> 未测
+                <span className="size-1.5 rounded-full bg-slate-500" /> 未测
               </span>
             </>
           )}
           <span className="inline-flex items-center gap-1.5">
-            <span className="size-3 rounded-full border border-dashed border-neutral-400 bg-neutral-200" /> 范围外
+            <span className="size-1.5 rounded-full border border-dashed border-cyan-400/60" /> 范围外
           </span>
         </div>
-        <p className="text-muted-foreground/80 border-border/60 border-t pt-2 leading-relaxed">
-          力导向布局，可拖拽节点、滚轮缩放；灰色「⋯」是折叠节点，点开可展开更多。
-        </p>
       </div>
+
+      {/* 右上视角控制 */}
+      <div className="absolute top-3 right-3 flex items-center gap-1.5">
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 border-cyan-400/25 bg-slate-950/55 px-2 text-[11px] text-slate-200 backdrop-blur hover:bg-slate-900/70 hover:text-white"
+          onClick={() => setAutoRotate((v) => !v)}
+        >
+          {autoRotate ? <Pause className="size-3" /> : <Play className="size-3" />}
+          {autoRotate ? "暂停旋转" : "自动旋转"}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 border-cyan-400/25 bg-slate-950/55 px-2 text-[11px] text-slate-200 backdrop-blur hover:bg-slate-900/70 hover:text-white"
+          onClick={() => setZoomSignal((v) => v + 1)}
+        >
+          <Maximize2 className="size-3" /> 适配视图
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 border-cyan-400/25 bg-slate-950/55 px-2 text-[11px] text-slate-200 backdrop-blur hover:bg-slate-900/70 hover:text-white"
+          onClick={() => setResetSignal((v) => v + 1)}
+        >
+          <RotateCcw className="size-3" /> 重置视角
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 border-cyan-400/25 bg-slate-950/55 px-2 text-[11px] text-slate-200 backdrop-blur hover:bg-slate-900/70 hover:text-white"
+          onClick={fetchGraph}
+          disabled={loading}
+        >
+          <RefreshCw className={cn("size-3", loading && "animate-spin")} /> 刷新图谱
+        </Button>
+      </div>
+
+      {/* 底部覆盖读数条 */}
+      {total > 0 && (
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
+          <div className="flex items-stretch divide-x divide-cyan-400/15 rounded-lg border border-cyan-400/20 bg-slate-950/70 shadow-[0_16px_40px_-22px_rgba(34,211,238,0.55)] backdrop-blur-md">
+            <Readout label="总资产" value={total} />
+            <Readout label="范围内" value={inScope} />
+            <Readout label="已测" value={coverageEnabled ? tested : "—"} tone="ok" />
+            <Readout label="覆盖" value={coverageEnabled ? `${pct}%` : "—"} />
+            <Readout label="未测" value={coverageEnabled ? Math.max(0, inScope - tested) : "—"} tone="warn" />
+          </div>
+        </div>
+      )}
+
+      <p className="tech pointer-events-none absolute top-12 right-3 text-[10px] tracking-wider text-slate-500">
+        拖拽旋转 · 滚轮缩放 · 点击查看
+      </p>
+
+      {/* 悬停信息卡：贴在被 hover 的节点上方 */}
+      {hover && hoverMeta && (
+        <div
+          className="pointer-events-none absolute z-10 w-[220px] -translate-x-1/2 rounded-lg border border-cyan-400/25 bg-slate-950/85 p-2.5 text-slate-200 shadow-[0_12px_32px_-16px_rgba(8,145,178,0.6)] backdrop-blur-md"
+          style={{
+            left: Math.min(Math.max(hover.x, 118), Math.max(118, (wrapRef.current?.clientWidth ?? 9999) - 118)),
+            top: Math.max(12, hover.y - 96),
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <span
+              className="flex size-5 shrink-0 items-center justify-center rounded"
+              style={{ background: hoverMeta.hex }}
+            >
+              <hoverMeta.icon className="size-3 text-white" />
+            </span>
+            <span className="text-[11px] text-slate-400">{hoverMeta.label}</span>
+            <span className="ml-auto text-[10px]">
+              {hover.node.fold ? (
+                <span className="text-slate-400">折叠 {hover.node.count ?? 0} 个</span>
+              ) : hover.node.tested ? (
+                <span className="text-emerald-400">已测</span>
+              ) : hover.node.inScope ? (
+                <span className="text-slate-400">未测</span>
+              ) : (
+                <span className="text-slate-500">范围外</span>
+              )}
+            </span>
+          </div>
+          <p className="mt-1.5 line-clamp-2 font-mono text-[11px] leading-snug break-all text-slate-100">{hover.node.label}</p>
+          <p className="mt-1 text-[10px] text-slate-500">{hover.node.fold ? "点击查看未展示列表" : "点击查看资产详情"}</p>
+        </div>
+      )}
 
       <AssetSheet node={selectedAsset} taskId={taskId} onOpenChange={(o) => !o && setSelectedAsset(null)} />
       <FoldSheet
@@ -710,7 +664,7 @@ function GraphInner({ taskId, coverageEnabled = true }: { taskId: string; covera
 
 export function CoverageGraphTab({ taskId, coverageEnabled = true }: { taskId: string; coverageEnabled?: boolean }) {
   return (
-    <Card>
+    <Card className="border-cyan-400/15 bg-[#020617] py-0 shadow-[0_24px_60px_-32px_rgba(34,211,238,0.45)]">
       <CardContent className="p-0">
         <div className="h-[72vh] w-full overflow-hidden rounded-xl">
           <GraphInner taskId={taskId} coverageEnabled={coverageEnabled} />

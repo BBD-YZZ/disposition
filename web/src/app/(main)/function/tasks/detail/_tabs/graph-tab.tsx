@@ -46,9 +46,21 @@ export function GraphTab({ taskId }: { taskId: string }) {
   }, [taskId]);
 
   return (
-    <Card>
+    <Card className="overflow-hidden py-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
+        <div>
+          <span className="tech text-[10px] tracking-[0.24em] text-muted-foreground">EXPLORATION GRAPH</span>
+          <div className="mt-0.5 flex items-center gap-2">
+            <h3 className="text-sm font-semibold tracking-tight">探索链路</h3>
+            <span className="text-xs text-muted-foreground">
+              {nodes.length} 节点 · {edges.length} 关系
+            </span>
+          </div>
+        </div>
+        <span className="text-xs text-muted-foreground">每 20 秒自动同步</span>
+      </div>
       <CardContent className="p-0">
-        <ExplorationGraph nodes={nodes} edges={edges} className="h-[72vh]" />
+        <ExplorationGraph nodes={nodes} edges={edges} className="h-[68vh]" />
       </CardContent>
     </Card>
   );

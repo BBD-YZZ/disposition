@@ -13,8 +13,10 @@ export function NavUser({
     readonly name: string;
     readonly email: string;
     readonly avatar: string;
+    readonly role?: string;
   };
 }) {
+  const roleLabel = user.role === "admin" ? "管理员" : user.role === "member" ? "普通成员" : user.role;
   return (
     <SidebarMenu>
       <SidebarMenuItem>
@@ -25,7 +27,7 @@ export function NavUser({
           </Avatar>
           <div className="grid min-w-0 flex-1 leading-tight group-data-[collapsible=icon]:hidden">
             <span className="truncate font-medium text-sm">{user.name}</span>
-            <span className="mono-label truncate text-[9px]">{user.email || "administrator"}</span>
+            <span className="mono-label truncate text-[12px]">{user.email || roleLabel}</span>
           </div>
         </div>
       </SidebarMenuItem>

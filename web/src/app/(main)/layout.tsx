@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import * as React from "react";
 
 import { AppSidebar } from "@/app/(main)/_components/sidebar/app-sidebar";
+import { IgnitionOverlay } from "@/components/ignition-overlay";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { auth } from "@/lib/auth";
 import { clearSessionCookie } from "@/lib/auth-cookie";
@@ -83,6 +84,7 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
       >
         <MainContent>{children}</MainContent>
       </SidebarInset>
+      <IgnitionOverlay />
     </SidebarProvider>
   );
 }

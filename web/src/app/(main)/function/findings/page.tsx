@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import * as React from "react";
 
@@ -18,6 +18,7 @@ import {
 import { toast } from "sonner";
 
 import { FindingRetestDialog } from "@/components/finding-retest-dialog";
+import { Gauge, GaugeStrip, PageHeader } from "@/components/instrument";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
@@ -751,15 +752,6 @@ export default function FindingsPage() {
     }
   }
 
-  const statCards = [
-    { label: "发现总数", value: stats.total, icon: BugIcon },
-    { label: "待处理", value: stats.pending, tone: "text-amber-500", icon: ClockIcon },
-    { label: "严重", value: stats.critical, tone: "text-rose-600", icon: ShieldAlertIcon },
-    { label: "高危", value: stats.high, tone: "text-red-500", icon: TriangleAlertIcon },
-    { label: "中危", value: stats.medium, tone: "text-amber-500", icon: TriangleAlertIcon },
-    { label: "低危", value: stats.low, tone: "text-slate-500", icon: InfoIcon },
-  ];
-
   // 导出弹窗里「当前筛选」的条数:两个视图的筛选一致,只是统计口径来源不同。
   // 平铺与资产视图共用 flat 列表状态,分组视图的口径来自组接口的 finding_total。
   const filteredTotal = view === "grouped" ? total : flat.total;
@@ -815,38 +807,31 @@ export default function FindingsPage() {
   );
 
   return (
-    <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
-          <span className="mono-label">findings · ledger</span>
-          <h1 className="text-xl font-semibold tracking-tight">发现</h1>
-          <p className="text-muted-foreground text-xs">跨任务漏洞汇总</p>
-        </div>
-        <Tabs value={view} onValueChange={(v) => setView(v as FindingView)}>
-          <TabsList>
-            <TabsTrigger value="flat">全部发现</TabsTrigger>
-            <TabsTrigger value="grouped">按任务分组</TabsTrigger>
-            <TabsTrigger value="asset">按资产</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </div>
-      <div className="flex flex-1 flex-col gap-4 md:gap-6">
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-          {statCards.map((stat) => {
-            const StatIcon = stat.icon;
-            return (
-              <Card key={stat.label} className="gap-1 py-4">
-                <CardHeader className="px-4">
-                  <CardDescription>{stat.label}</CardDescription>
-                  <CardTitle className={cn("flex items-center gap-2 text-2xl tabular-nums", stat.tone)}>
-                    <StatIcon className="size-5" aria-hidden="true" />
-                    {stat.value}
-                  </CardTitle>
-                </CardHeader>
-              </Card>
-            );
-          })}
-        </div>
+    <div className="flex flex-1 flex-col gap-4 md:gap-5">
+      <PageHeader
+        index="03"
+        channel="FINDINGS / LEDGER"
+        title="漏洞发现"
+        subtitle="跨任务漏洞汇总 · 平铺、分组与资产视图"
+        actions={
+          <Tabs value={view} onValueChange={(v) => setView(v as FindingView)}>
+            <TabsList>
+              <TabsTrigger value="flat">全部发现</TabsTrigger>
+              <TabsTrigger value="grouped">任务分组</TabsTrigger>
+              <TabsTrigger value="asset">资产分组</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        }
+      />
+      <div className="flex flex-1 flex-col gap-4 md:gap-5">
+        <GaugeStrip className="stagger">
+          <Gauge label="发现总数" value={stats.total} tone="trace" icon={BugIcon} hint="全部确认" />
+          <Gauge label="待处理" value={stats.pending} tone="warn" icon={ClockIcon} hint="待修复 / 复测" />
+          <Gauge label="严重" value={stats.critical} tone="bad" icon={ShieldAlertIcon} />
+          <Gauge label="高危" value={stats.high} tone="bad" icon={TriangleAlertIcon} />
+          <Gauge label="中危" value={stats.medium} tone="warn" icon={TriangleAlertIcon} />
+          <Gauge label="低危" value={stats.low} tone="primary" icon={InfoIcon} />
+        </GaugeStrip>
 
         <div className="flex flex-wrap items-center gap-2">
           <InputGroup className="w-full sm:w-72">
@@ -955,7 +940,7 @@ export default function FindingsPage() {
               <span className="text-xs text-muted-foreground tabular-nums">已选 {selectedIds.size} 条</span>
             )}
             <Button size="sm" variant="outline" onClick={openExport}>
-              <DownloadIcon /> 导出
+              <DownloadIcon /> 导出发现
             </Button>
           </div>
         </div>

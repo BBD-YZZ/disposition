@@ -152,6 +152,16 @@ export interface TaskArchivePage {
   size: number;
 }
 
+// 登录账号。role=admin 的管理员可增删其他账号，且管理员自身不可删除。
+export interface AccountUser {
+  id: number;
+  username: string;
+  role: string;
+  created_at: string;
+  updated_at: string;
+  last_login_at: string | null;
+}
+
 export interface ArchiveBatchItem {
   id: string;
   archive_id?: number;

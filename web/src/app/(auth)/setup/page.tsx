@@ -75,8 +75,8 @@ export default function SetupPage() {
           </div>
 
           <div className="relative flex items-center gap-2">
-            <span className="size-1.5 animate-pulse rounded-full bg-amber-400 shadow-[0_0_10px_rgb(251_191_36)]" />
-            <span className="mono-label text-foreground/70">first boot · uninitialized</span>
+            <span className="size-1.5 animate-pulse rounded-full bg-[var(--signal-warn)] shadow-[0_0_10px_rgb(251_191_36)]" />
+            <span className="mono-label text-foreground/70">首次启动 · 未初始化</span>
           </div>
 
           <div className="relative space-y-5">
@@ -86,7 +86,7 @@ export default function SetupPage() {
               alt="Disposition"
               width={56}
               height={56}
-              className="size-14 object-contain drop-shadow-[0_0_18px_rgba(63,232,255,0.35)]"
+              className="size-14 object-contain"
             />
             <h1 className="max-w-xs text-2xl font-semibold leading-tight tracking-tight">
               设置管理员密码
@@ -103,7 +103,7 @@ export default function SetupPage() {
                 key={step}
                 className="flex items-center gap-3 rounded-lg border border-border/60 bg-background/20 px-3 py-2"
               >
-                <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-primary/12 font-mono text-[10px] text-primary">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-primary/12 font-mono text-[12px] text-primary">
                   {i + 1}
                 </span>
                 {step}
@@ -116,9 +116,9 @@ export default function SetupPage() {
         <section className="glass-panel glass-edge animate-rise relative overflow-hidden rounded-2xl p-6 [animation-delay:80ms] sm:p-8 lg:p-10">
           <div className="mb-8 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="mono-label">secure setup</span>
+              <span className="mono-label">安全初始化</span>
               <span className="mono-label flex items-center gap-1.5 text-foreground/60">
-                <span className="size-1.5 animate-pulse rounded-full bg-amber-400" />
+                <span className="size-1.5 animate-pulse rounded-full bg-[var(--signal-warn)]" />
                 awaiting credentials
               </span>
             </div>
@@ -158,7 +158,7 @@ export default function SetupPage() {
                   placeholder="至少 8 位"
                   autoFocus
                   autoComplete="new-password"
-                  className="h-9 bg-input/20 font-mono tracking-[0.2em] focus-visible:border-primary/60 focus-visible:ring-primary/25"
+                  className="h-9 bg-input/20 font-mono focus-visible:border-primary/60 focus-visible:ring-primary/25"
                 />
               </div>
               <div className="space-y-1.5">
@@ -172,7 +172,7 @@ export default function SetupPage() {
                   onChange={(e) => setConfirm(e.target.value)}
                   placeholder="再次输入密码"
                   autoComplete="new-password"
-                  className="h-9 bg-input/20 font-mono tracking-[0.2em] focus-visible:border-primary/60 focus-visible:ring-primary/25"
+                  className="h-9 bg-input/20 font-mono focus-visible:border-primary/60 focus-visible:ring-primary/25"
                 />
               </div>
               <div className="space-y-1.5">

@@ -2,16 +2,15 @@
 
 import * as React from "react";
 
-import { BarChart3Icon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, SearchIcon, TerminalIcon } from "lucide-react";
+import { BarChart3Icon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, SearchIcon } from "lucide-react";
 
+import { Deck, DeckCell, DeckGrid, PageHeader, Signal, Toolbar } from "@/components/instrument";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/lib/api";
 import type { CommandRecord, ToolStat } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -26,13 +25,20 @@ function fmtTime(ts: string) {
   });
 }
 
-// toolInput renders a tool's raw input for display. Bash's {"command":"..."} is
-// unwrapped to the bare command; other tools show their pretty-printed JSON args.
+// toolInput renders a tool's raw input for display. Most tools carry one primary
+// string argument (bash command, curl input, python code); show that bare string
+// instead of the JSON envelope, which repeats keys on every row.
+const PRIMARY_INPUT_KEYS = ["command", "input", "cmd", "code", "query", "url", "path"];
 function toolInput(raw: string): string {
   try {
     const obj = JSON.parse(raw);
-    if (obj && typeof obj.command === "string") return obj.command;
-    return JSON.stringify(obj, null, 2);
+    if (obj && typeof obj === "object") {
+      for (const key of PRIMARY_INPUT_KEYS) {
+        const value = (obj as Record<string, unknown>)[key];
+        if (typeof value === "string" && value.trim()) return value;
+      }
+    }
+    return JSON.stringify(obj);
   } catch {
     /* not JSON */
   }
@@ -48,6 +54,8 @@ function truncate(s: string, maxLen: number): string {
 
 const PAGE_SIZES = [25, 50, 100];
 const CMD_MAX_LEN = 80;
+// 母板表格：表头与数据行共用一份列宽（时间 / 任务 / worker / 工具 / 输入 / 状态）。
+const CMD_COLS = "grid-cols-[7.25rem_4rem_5rem_6.75rem_minmax(0,1fr)_4.25rem]";
 
 export default function CommandsPage() {
   const [page, setPage] = React.useState(0);
@@ -124,19 +132,44 @@ export default function CommandsPage() {
   const rangeStart = total === 0 ? 0 : page * size + 1;
   const rangeEnd = page * size + commands.length;
 
+  const pageOk = commands.filter((c) => !c.is_error).length;
+  const pageFail = commands.length - pageOk;
+  const filtered = !!(taskFilter || queryQ);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
-          <TerminalIcon className="h-5 w-5 text-muted-foreground" />
-          <h1 className="text-xl font-semibold tracking-tight">工具执行</h1>
-          <Badge variant="secondary">{total}</Badge>
-        </div>
-      </div>
+      <PageHeader
+        index="20"
+        channel="TOOLS / EXEC"
+        title="工具执行"
+        subtitle="每一次工具调用的输入、输出与结果，按任务与 Worker 追溯"
+        meta={
+          <>
+            <Signal tone="ok" label="实时执行" pulse={false} />
+            <span className="tech text-[12px] text-muted-foreground tabular-nums">共 {total} 条</span>
+          </>
+        }
+      />
 
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2">
+      <DeckGrid cols={3}>
+        <DeckCell
+          label="总数"
+          value={total}
+          unit="条"
+          hint={filtered ? "当前筛选条件下的执行记录" : "全部工具执行记录"}
+          tone="primary"
+        />
+        <DeckCell label="成功" value={pageOk} unit="条" hint={`本页 ${commands.length} 条中成功`} tone="ok" />
+        <DeckCell
+          label="失败"
+          value={pageFail}
+          unit="条"
+          hint={pageFail ? "本页存在失败执行" : "本页无失败"}
+          tone={pageFail ? "bad" : "ok"}
+        />
+      </DeckGrid>
+
+      <Toolbar className="gap-2">
         <div className="relative max-w-sm flex-1">
           <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -170,8 +203,8 @@ export default function CommandsPage() {
           统计
         </Button>
 
-        <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="tabular-nums">
+        <div className="ml-auto flex items-center gap-2 tech text-[12px] text-muted-foreground tabular-nums">
+          <span>
             {rangeStart}–{rangeEnd} / {total}
           </span>
           <Button
@@ -183,7 +216,7 @@ export default function CommandsPage() {
           >
             <ChevronLeftIcon />
           </Button>
-          <span className="tabular-nums">
+          <span>
             {page + 1} / {totalPages}
           </span>
           <Button
@@ -196,81 +229,73 @@ export default function CommandsPage() {
             <ChevronRightIcon />
           </Button>
         </div>
-      </div>
+      </Toolbar>
 
-      {/* History table */}
-      <div className="flex h-[calc(100vh-13rem)] min-h-0 flex-col">
-        <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-          <div className="min-h-0 flex-1 overflow-auto">
-            <Table>
-              <TableHeader className="sticky top-0 z-10 bg-card">
-                <TableRow>
-                  <TableHead className="w-[130px]">时间</TableHead>
-                  <TableHead className="w-[60px]">任务</TableHead>
-                  <TableHead className="w-[90px]">Worker</TableHead>
-                  <TableHead className="w-[110px]">工具</TableHead>
-                  <TableHead>输入</TableHead>
-                  <TableHead className="w-[60px]">状态</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {loading && commands.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-12 text-center">
-                      <Loader2Icon className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
-                    </TableCell>
-                  </TableRow>
-                ) : commands.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-12 text-center text-sm text-muted-foreground">
-                      暂无工具执行记录
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  commands.map((cmd) => (
-                    <TableRow
-                      key={cmd.id}
-                      className={cn("cursor-pointer", selected?.id === cmd.id && "bg-accent hover:bg-accent")}
-                      onClick={() => setSelected(cmd)}
-                    >
-                      <TableCell className="text-xs text-muted-foreground tabular-nums">
-                        {fmtTime(cmd.created_at)}
-                      </TableCell>
-                      <TableCell className="text-xs font-mono text-muted-foreground">#{cmd.exploration_id}</TableCell>
-                      <TableCell>
-                        <Badge variant="outline" className="text-xs font-mono">
-                          {cmd.worker || "-"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="secondary" className="text-xs font-mono">
-                          {cmd.tool || "-"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="max-w-0">
-                        <code className="block truncate font-mono text-xs">
-                          {truncate(toolInput(cmd.command), CMD_MAX_LEN)}
-                        </code>
-                      </TableCell>
-                      <TableCell>
-                        {cmd.is_error ? (
-                          <Badge variant="destructive" className="text-xs">
-                            失败
-                          </Badge>
-                        ) : (
-                          <Badge variant="secondary" className="text-xs text-emerald-600">
-                            成功
-                          </Badge>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
+      {/* 执行记录母板：全宽表格，表头只留发丝线，没有逐行外框 */}
+      <Deck index="02" title="执行记录" hint={`${commands.length} / ${total} 条`}>
+        <div className="max-h-[calc(100vh-26rem)] min-h-[16rem] overflow-auto border border-border/65">
+          <div className="min-w-[48rem]">
+            <div
+              className={cn(
+                "sticky top-0 z-10 grid items-center gap-3 border-border/60 border-b bg-card/60 px-3 py-1.5",
+                CMD_COLS,
+              )}
+            >
+              <span className="mono-label text-[12px]">时间</span>
+              <span className="mono-label text-[12px]">任务</span>
+              <span className="mono-label text-[12px]">执行体</span>
+              <span className="mono-label text-[12px]">工具</span>
+              <span className="mono-label text-[12px]">输入</span>
+              <span className="mono-label text-[12px]">状态</span>
+            </div>
+            {loading && commands.length === 0 ? (
+              <div className="py-12 text-center">
+                <Loader2Icon className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+              </div>
+            ) : commands.length === 0 ? (
+              <p className="py-12 text-center text-[13px] text-muted-foreground">暂无工具执行记录</p>
+            ) : (
+              <div className="divide-y divide-border/40">
+                {commands.map((cmd) => (
+                  <button
+                    key={cmd.id}
+                    type="button"
+                    onClick={() => setSelected(cmd)}
+                    className={cn(
+                      "grid w-full items-center gap-3 px-3 py-2 text-left transition-colors",
+                      "hover:bg-foreground/[0.035] focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                      selected?.id === cmd.id && "bg-primary/[0.06]",
+                      CMD_COLS,
+                    )}
+                  >
+                    <span className="tech truncate text-[12.5px] text-muted-foreground tabular-nums">
+                      {fmtTime(cmd.created_at)}
+                    </span>
+                    <span className="tech truncate text-[12.5px] text-muted-foreground">#{cmd.exploration_id}</span>
+                    <span className="tech truncate text-[12.5px] text-muted-foreground">{cmd.worker || "-"}</span>
+                    <span className="truncate font-mono text-[13px]">{cmd.tool || "-"}</span>
+                    <code className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground/85">
+                      {truncate(toolInput(cmd.command).replace(/\s+/g, " "), CMD_MAX_LEN)}
+                    </code>
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        className="size-1.5 shrink-0"
+                        style={{ background: cmd.is_error ? "var(--signal-bad)" : "var(--signal-ok)" }}
+                      />
+                      <span
+                        className="tech text-[12px]"
+                        style={{ color: cmd.is_error ? "var(--signal-bad)" : "var(--signal-ok)" }}
+                      >
+                        {cmd.is_error ? "失败" : "成功"}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        </Card>
-      </div>
+        </div>
+      </Deck>
 
       {/* 工具调用统计：与表格同一批记录（同筛选、不分页） */}
       <Dialog open={statsOpen} onOpenChange={setStatsOpen}>
@@ -287,7 +312,7 @@ export default function CommandsPage() {
                   {statsErrors > 0 && (
                     <>
                       {" · 失败 "}
-                      <span className="tabular-nums text-red-600 dark:text-red-400">{statsErrors}</span>
+                      <span className="tabular-nums text-[var(--signal-bad)]">{statsErrors}</span>
                     </>
                   )}
                 </>
@@ -309,7 +334,7 @@ export default function CommandsPage() {
                     <div className="flex items-center gap-2">
                       <span className="truncate font-mono text-xs font-medium">{s.tool}</span>
                       {s.errors > 0 && (
-                        <span className="text-[11px] tabular-nums text-red-600 dark:text-red-400">失败 {s.errors}</span>
+                        <span className="text-[12.5px] tabular-nums text-[var(--signal-bad)]">失败 {s.errors}</span>
                       )}
                     </div>
                     <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
@@ -321,7 +346,7 @@ export default function CommandsPage() {
                   </div>
                   <div className="text-right">
                     <div className="text-xs font-semibold tabular-nums">{s.total}</div>
-                    <div className="text-[11px] tabular-nums text-muted-foreground">
+                    <div className="text-[12.5px] tabular-nums text-muted-foreground">
                       {statsTotal > 0 ? ((s.total / statsTotal) * 100).toFixed(1) : "0.0"}%
                     </div>
                   </div>
@@ -354,7 +379,7 @@ export default function CommandsPage() {
                       失败
                     </Badge>
                   ) : (
-                    <Badge variant="secondary" className="text-xs text-emerald-600">
+                    <Badge variant="secondary" className="text-xs text-[var(--signal-ok)]">
                       成功
                     </Badge>
                   )}
@@ -375,7 +400,7 @@ export default function CommandsPage() {
                     <pre
                       className={cn(
                         "p-5 font-mono text-xs break-all whitespace-pre-wrap",
-                        selected.is_error && "text-red-600 dark:text-red-400",
+                        selected.is_error && "text-[var(--signal-bad)]",
                       )}
                     >
                       {selected.output || "（空）"}

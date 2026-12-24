@@ -4,14 +4,14 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, RotateCcwIcon } from "lucide-react";
 
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
@@ -80,7 +80,11 @@ export function RetestsTab({ taskId }: { taskId: string }) {
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
+      <div
+        className={`grid items-start gap-4 ${
+          findings.length === 0 ? "" : "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]"
+        }`}
+      >
         <Card className="min-w-0">
           <CardHeader>
             <CardTitle>选择漏洞{data ? ` · ${data.total}` : ""}</CardTitle>
@@ -161,7 +165,19 @@ export function RetestsTab({ taskId }: { taskId: string }) {
               onCompleted={refresh}
             />
           </div>
-        ) : null}
+        ) : (data?.total ?? 0) === 0 ? null : (
+          <Card className="hidden min-h-[24rem] lg:flex">
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <RotateCcwIcon />
+                </EmptyMedia>
+                <EmptyTitle>选择左侧漏洞</EmptyTitle>
+                <EmptyDescription>选中一个漏洞后，可查看历次复测记录并直接发起新一轮复测。</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          </Card>
+        )}
       </div>
     </div>
   );

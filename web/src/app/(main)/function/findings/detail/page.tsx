@@ -5,20 +5,19 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-import { ArrowLeftIcon, ArrowUpRightIcon, ShieldAlertIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowUpRightIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
+import { Deck, DeckCell, DeckGrid, PageHeader, SectionBand } from "@/components/instrument";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
@@ -29,6 +28,8 @@ import { DeliveryReportSection } from "./_components/delivery-report-section";
 import { FindingLineageView } from "./lineage";
 
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
+// 原始文本块底板：比页面底色略亮一点，不放圆角，像贴在图纸上的读数条。
+const MONO_BG = { background: "color-mix(in oklch, var(--foreground) 4%, transparent)" };
 const FINDING_STATUSES: FindingStatus[] = [
   "pending",
   "in_progress",
@@ -56,12 +57,35 @@ function evidenceCheckLabel(status: Finding["evidence_check_status"]) {
   }
 }
 
+function evidenceCheckTone(status: Finding["evidence_check_status"]) {
+  switch (status) {
+    case "matched":
+      return "ok" as const;
+    case "unmatched":
+      return "bad" as const;
+    default:
+      return "warn" as const;
+  }
+}
+
+function severityTone(severity: Severity) {
+  switch (severity) {
+    case "critical":
+    case "high":
+      return "bad" as const;
+    case "medium":
+      return "warn" as const;
+    default:
+      return "ok" as const;
+  }
+}
+
 // FieldRow is one label/value line in the right-hand status panel.
 function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-start justify-between gap-3 py-2.5">
-      <span className="shrink-0 pt-0.5 text-xs text-muted-foreground">{label}</span>
-      <div className="flex min-w-0 flex-col items-end gap-1 text-right text-sm">{children}</div>
+      <span className="mono-label shrink-0 pt-0.5 text-[12px]">{label}</span>
+      <div className="flex min-w-0 flex-col items-end gap-1 text-right text-[13px]">{children}</div>
     </div>
   );
 }
@@ -160,29 +184,36 @@ function FindingDetailInner() {
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
       {/* Sticky header */}
-      <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur lg:px-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <SidebarTrigger className="-ml-1" />
-          <Button asChild variant="ghost" size="icon" className="size-7">
-            <Link href={backHref}>
-              <ArrowLeftIcon />
-            </Link>
-          </Button>
-          <ShieldAlertIcon className="size-4 text-muted-foreground" />
-          <h1 className="max-w-md truncate text-sm font-semibold" title={title}>
-            {title}
-          </h1>
-          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">#{finding.id}</code>
-          <Separator orientation="vertical" className="mx-1 h-4" />
-          <StatusBadge domain="severity" value={finding.severity} dot />
-          <StatusBadge domain="finding" value={finding.status} dot />
-          {finding.inherited && finding.source_task_id && (
-            <Badge variant="outline">来源任务 #{finding.source_task_id} · 只读</Badge>
-          )}
+      <header className="sticky top-0 z-10 flex flex-col gap-2.5 border-b bg-background/95 px-4 pt-2 pb-2.5 backdrop-blur lg:px-6">
+        <div className="flex items-start gap-2.5">
+          <SidebarTrigger className="-ml-1 mt-1.5" />
+          <PageHeader
+            className="min-w-0 flex-1"
+            index="03"
+            channel="FINDINGS / DETAIL"
+            title={title}
+            subtitle={<span className="line-clamp-2">{finding.summary || "（无摘要）"}</span>}
+            meta={
+              <>
+                <StatusBadge domain="severity" value={finding.severity} dot />
+                <StatusBadge domain="finding" value={finding.status} dot />
+                {finding.inherited && finding.source_task_id && (
+                  <Badge variant="outline">来源任务 #{finding.source_task_id} · 只读</Badge>
+                )}
+              </>
+            }
+            actions={
+              <Button asChild variant="ghost" size="icon" className="size-7">
+                <Link href={backHref}>
+                  <ArrowLeftIcon />
+                </Link>
+              </Button>
+            }
+          />
         </div>
         <TabsList>
-          <TabsTrigger value="overview">概览</TabsTrigger>
-          <TabsTrigger value="lineage">链路图</TabsTrigger>
+          <TabsTrigger value="overview">发现概览</TabsTrigger>
+          <TabsTrigger value="lineage">攻击链路</TabsTrigger>
           <TabsTrigger value="delivery-report">交付报告</TabsTrigger>
         </TabsList>
       </header>
@@ -191,206 +222,241 @@ function FindingDetailInner() {
       <div className="flex-1 p-4 lg:p-6">
         {/* 概览：左（摘要 + 证据）/ 右（状态区） */}
         <TabsContent value="overview" className="mt-0">
-          <div className="grid gap-4 lg:grid-cols-3">
-            {/* 左栏 */}
-            <div className="flex flex-col gap-4 lg:col-span-2">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-sm">摘要</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.summary || "（无摘要）"}</p>
-                </CardContent>
-              </Card>
-              <FindingRetestPanel
-                key={`retests-${id}`}
-                findingId={id}
-                readOnly={finding.inherited}
-                onCompleted={load}
+          <div className="flex flex-col gap-5">
+            {/* 01 概览读数：四格共用一张母板 */}
+            <SectionBand index="01" label="概览" note={`finding #${finding.id}`} />
+            <DeckGrid cols={4}>
+              <DeckCell
+                label="等级"
+                value={statusMeta("severity", finding.severity).label}
+                hint="当前严重等级"
+                tone={severityTone(finding.severity)}
               />
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-sm">证据 / PoC</CardTitle>
-                </CardHeader>
-                <CardContent>
+              <DeckCell
+                label="状态"
+                value={statusMeta("finding", finding.status).label}
+                hint={finding.inherited ? "继承自来源任务，只读" : "当前处理状态"}
+                tone="primary"
+              />
+              <DeckCell
+                label="证据"
+                value={evidenceCheckLabel(finding.evidence_check_status)}
+                hint="引用原文匹配核验"
+                tone={evidenceCheckTone(finding.evidence_check_status)}
+              />
+              <DeckCell
+                label="关联流量"
+                value={finding.traffic_count ?? 0}
+                unit="条"
+                hint={finding.assets?.length ? `涉及 ${finding.assets.length} 个资产` : "未关联资产"}
+                tone="trace"
+              />
+            </DeckGrid>
+
+            <div className="grid gap-5 lg:grid-cols-3">
+              {/* 左栏：证据链 → 流量 → 报告 */}
+              <div className="flex flex-col gap-5 lg:col-span-2">
+                <SectionBand index="02" label="证据" note="摘要 / PoC / 原文引用" />
+                <Deck title="摘要">
+                  <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap">{finding.summary || "（无摘要）"}</p>
+                </Deck>
+                <FindingRetestPanel
+                  key={`retests-${id}`}
+                  findingId={id}
+                  readOnly={finding.inherited}
+                  onCompleted={load}
+                />
+                <Deck title="证据 / PoC">
                   {finding.evidence ? (
-                    <pre className="max-h-[46vh] overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs whitespace-pre-wrap">
+                    <pre
+                      className="max-h-[46vh] overflow-auto p-3 font-mono text-[13px] whitespace-pre-wrap"
+                      style={MONO_BG}
+                    >
                       {finding.evidence}
                     </pre>
                   ) : (
-                    <p className="text-sm text-muted-foreground">（无证据）</p>
+                    <p className="text-[13px] text-muted-foreground">（无证据）</p>
                   )}
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-sm">证据原文引用</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="outline">{evidenceCheckLabel(finding.evidence_check_status)}</Badge>
-                    <span className="text-muted-foreground text-xs">原文匹配仅用于定位证据，不代表漏洞已确认。</span>
+                </Deck>
+                <Deck title="证据原文引用">
+                  <div className="flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline">{evidenceCheckLabel(finding.evidence_check_status)}</Badge>
+                      <span className="text-muted-foreground text-[12.5px]">
+                        原文匹配仅用于定位证据，不代表漏洞已确认。
+                      </span>
+                    </div>
+                    {finding.evidence_check_note && (
+                      <p className="text-muted-foreground text-[13px]">{finding.evidence_check_note}</p>
+                    )}
+                    {evidenceQuotes.map((quote) => (
+                      <div
+                        key={JSON.stringify([quote.snapshot_id, quote.traffic_id, quote.side, quote.quote])}
+                        className="flex flex-col gap-1"
+                      >
+                        <p className="mono-label text-[12px]">
+                          {quote.side === "request" ? "请求" : "响应"}
+                          {quote.traffic_id ? ` · 流量 ${quote.traffic_id}` : ""}
+                        </p>
+                        <pre className="overflow-auto p-3 font-mono text-[13px] whitespace-pre-wrap" style={MONO_BG}>
+                          {quote.quote}
+                        </pre>
+                      </div>
+                    ))}
+                    {finding.counterevidence && (
+                      <div className="flex flex-col gap-1 border-border/40 border-t pt-3">
+                        <p className="mono-label text-[12px]">反证与未成立路径</p>
+                        <p className="whitespace-pre-wrap text-[13.5px]">{finding.counterevidence}</p>
+                      </div>
+                    )}
                   </div>
-                  {finding.evidence_check_note && (
-                    <p className="text-muted-foreground text-sm">{finding.evidence_check_note}</p>
-                  )}
-                  {evidenceQuotes.map((quote) => (
-                    <div
-                      key={JSON.stringify([quote.snapshot_id, quote.traffic_id, quote.side, quote.quote])}
-                      className="space-y-1"
-                    >
-                      <p className="text-muted-foreground text-xs">
-                        {quote.side === "request" ? "请求" : "响应"}
-                        {quote.traffic_id ? ` · 流量 ${quote.traffic_id}` : ""}
-                      </p>
-                      <pre className="overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs whitespace-pre-wrap">
-                        {quote.quote}
-                      </pre>
-                    </div>
-                  ))}
-                  {finding.counterevidence && (
-                    <div className="space-y-1 border-t pt-3">
-                      <p className="text-xs text-muted-foreground">反证与未成立路径</p>
-                      <p className="whitespace-pre-wrap text-sm">{finding.counterevidence}</p>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-              <FindingTrafficPanel
-                key={`traffic-${id}`}
-                findingId={id}
-                contextTask={contextTaskId || undefined}
-                readOnly={finding.inherited}
-                onChanged={load}
-              />
-              {/* 证据下方：详细报告(Markdown 渲染) */}
-              <Card id="detailed-report" className="scroll-mt-44">
-                <CardHeader className="flex-row items-center justify-between">
-                  <CardTitle className="text-sm">详细报告</CardTitle>
-                  {finding.report && <CopyButton text={finding.report} successMessage="已复制详细报告" />}
-                </CardHeader>
-                <CardContent>
-                  {finding.report_stale ? (
-                    <Alert>
-                      <AlertDescription>流量证据已变更，详细报告待更新。</AlertDescription>
-                    </Alert>
-                  ) : null}
-                  {finding.report ? (
-                    <Markdown text={finding.report} />
-                  ) : (
-                    <p className="text-sm text-muted-foreground">暂无详细报告。</p>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
+                </Deck>
 
-            {/* 右栏：状态区 */}
-            <Card className="h-fit lg:sticky lg:top-24">
-              <CardHeader>
-                <CardTitle className="text-sm">状态</CardTitle>
-              </CardHeader>
-              <CardContent className="divide-y">
-                {/* 漏洞 ID */}
-                <FieldRow label="漏洞 ID">
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                    #{finding.id}
-                  </code>
-                </FieldRow>
+                <SectionBand index="03" label="关联流量" note="关联流量证据" />
+                <FindingTrafficPanel
+                  key={`traffic-${id}`}
+                  findingId={id}
+                  contextTask={contextTaskId || undefined}
+                  readOnly={finding.inherited}
+                  onChanged={load}
+                />
 
-                {/* 严重等级 */}
-                <FieldRow label="严重等级">
-                  {finding.inherited ? (
-                    <StatusBadge domain="severity" value={finding.severity} dot />
-                  ) : (
-                    <Select value={finding.severity} onValueChange={(v) => changeSeverity(v as Severity)}>
-                      <SelectTrigger size="sm" className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0">
-                        <StatusBadge domain="severity" value={finding.severity} dot />
-                      </SelectTrigger>
-                      <SelectContent position="popper" align="end">
-                        <SelectGroup>
-                          {SEVERITIES.map((sv) => (
-                            <SelectItem key={sv} value={sv}>
-                              {statusMeta("severity", sv).label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                </FieldRow>
+                <SectionBand index="04" label="详细报告" note="Markdown 详细报告" />
+                {/* 证据下方：详细报告(Markdown 渲染) */}
+                <div id="detailed-report" className="scroll-mt-44">
+                  <Deck
+                    title="详细报告"
+                    actions={
+                      finding.report ? <CopyButton text={finding.report} successMessage="已复制详细报告" /> : undefined
+                    }
+                  >
+                    {finding.report_stale ? (
+                      <Alert className="mb-3">
+                        <AlertDescription>流量证据已变更，详细报告待更新。</AlertDescription>
+                      </Alert>
+                    ) : null}
+                    {finding.report ? (
+                      <Markdown text={finding.report} />
+                    ) : (
+                      <p className="text-[13px] text-muted-foreground">暂无详细报告。</p>
+                    )}
+                  </Deck>
+                </div>
+              </div>
 
-                {/* 处理状态 */}
-                <FieldRow label="处理状态">
-                  {finding.inherited ? (
-                    <StatusBadge domain="finding" value={finding.status} dot />
-                  ) : (
-                    <Select value={finding.status} onValueChange={(v) => changeStatus(v as FindingStatus)}>
-                      <SelectTrigger size="sm" className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0">
-                        <StatusBadge domain="finding" value={finding.status} dot />
-                      </SelectTrigger>
-                      <SelectContent position="popper" align="end">
-                        <SelectGroup>
-                          {FINDING_STATUSES.map((st) => (
-                            <SelectItem key={st} value={st}>
-                              {statusMeta("finding", st).label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  )}
-                </FieldRow>
+              {/* 右栏：状态区 */}
+              <Deck index="05" title="状态" className="h-fit lg:sticky lg:top-24">
+                <div className="divide-y divide-border/40">
+                  {/* 漏洞 ID */}
+                  <FieldRow label="漏洞 ID">
+                    <code className="bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[12.5px] text-muted-foreground">
+                      #{finding.id}
+                    </code>
+                  </FieldRow>
 
-                {/* 漏洞类型 */}
-                <FieldRow label="漏洞类型">
-                  {finding.vulnclass ? (
-                    <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{finding.vulnclass}</code>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
-                </FieldRow>
-
-                {/* 涉及资产 */}
-                <FieldRow label="涉及资产">
-                  {finding.assets && finding.assets.length > 0 ? (
-                    <div className="flex flex-wrap justify-end gap-1">
-                      {finding.assets.map((a) => (
-                        <code
-                          key={a.id}
-                          className="max-w-[16rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
-                          title={`${a.type} · ${a.label}`}
+                  {/* 严重等级 */}
+                  <FieldRow label="严重等级">
+                    {finding.inherited ? (
+                      <StatusBadge domain="severity" value={finding.severity} dot />
+                    ) : (
+                      <Select value={finding.severity} onValueChange={(v) => changeSeverity(v as Severity)}>
+                        <SelectTrigger
+                          size="sm"
+                          className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0"
                         >
-                          {a.label}
-                        </code>
-                      ))}
-                    </div>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
-                </FieldRow>
+                          <StatusBadge domain="severity" value={finding.severity} dot />
+                        </SelectTrigger>
+                        <SelectContent position="popper" align="end">
+                          <SelectGroup>
+                            {SEVERITIES.map((sv) => (
+                              <SelectItem key={sv} value={sv}>
+                                {statusMeta("severity", sv).label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </FieldRow>
 
-                {/* 所属任务 */}
-                <FieldRow label="所属任务">
-                  {finding.task_id ? (
-                    <Link
-                      href={`/function/tasks/detail?id=${finding.task_id}`}
-                      className="inline-flex max-w-[16rem] items-center gap-1 text-primary hover:underline"
-                      title={finding.task_description}
-                    >
-                      <span className="truncate">{finding.task_description || `#${finding.task_id}`}</span>
-                      <ArrowUpRightIcon className="size-3 shrink-0" />
-                    </Link>
-                  ) : (
-                    <span className="text-muted-foreground">—（任务已删除）</span>
-                  )}
-                </FieldRow>
+                  {/* 处理状态 */}
+                  <FieldRow label="处理状态">
+                    {finding.inherited ? (
+                      <StatusBadge domain="finding" value={finding.status} dot />
+                    ) : (
+                      <Select value={finding.status} onValueChange={(v) => changeStatus(v as FindingStatus)}>
+                        <SelectTrigger
+                          size="sm"
+                          className="h-7 w-auto border-none px-1 shadow-none focus-visible:ring-0"
+                        >
+                          <StatusBadge domain="finding" value={finding.status} dot />
+                        </SelectTrigger>
+                        <SelectContent position="popper" align="end">
+                          <SelectGroup>
+                            {FINDING_STATUSES.map((st) => (
+                              <SelectItem key={st} value={st}>
+                                {statusMeta("finding", st).label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </FieldRow>
 
-                {/* 发现时间 */}
-                <FieldRow label="发现时间">
-                  <span className="tabular-nums">{fmtTime(finding.ts)}</span>
-                </FieldRow>
-              </CardContent>
-            </Card>
+                  {/* 漏洞类型 */}
+                  <FieldRow label="漏洞类型">
+                    {finding.vulnclass ? (
+                      <code className="bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[12.5px]">
+                        {finding.vulnclass}
+                      </code>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </FieldRow>
+
+                  {/* 涉及资产 */}
+                  <FieldRow label="涉及资产">
+                    {finding.assets && finding.assets.length > 0 ? (
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {finding.assets.map((a) => (
+                          <code
+                            key={a.id}
+                            className="max-w-[16rem] truncate bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[12.5px]"
+                            title={`${a.type} · ${a.label}`}
+                          >
+                            {a.label}
+                          </code>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </FieldRow>
+
+                  {/* 所属任务 */}
+                  <FieldRow label="所属任务">
+                    {finding.task_id ? (
+                      <Link
+                        href={`/function/tasks/detail?id=${finding.task_id}`}
+                        className="inline-flex max-w-[16rem] items-center gap-1 text-primary hover:underline"
+                        title={finding.task_description}
+                      >
+                        <span className="truncate">{finding.task_description || `#${finding.task_id}`}</span>
+                        <ArrowUpRightIcon className="size-3 shrink-0" />
+                      </Link>
+                    ) : (
+                      <span className="text-muted-foreground">—（任务已删除）</span>
+                    )}
+                  </FieldRow>
+
+                  {/* 发现时间 */}
+                  <FieldRow label="发现时间">
+                    <span className="tabular-nums">{fmtTime(finding.ts)}</span>
+                  </FieldRow>
+                </div>
+              </Deck>
+            </div>
           </div>
         </TabsContent>
 

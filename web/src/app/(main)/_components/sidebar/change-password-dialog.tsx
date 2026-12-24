@@ -67,7 +67,7 @@ export function ChangePasswordDialog({
           <DialogHeader>
             <DialogTitle>修改密码</DialogTitle>
             <DialogDescription>
-              需先输入当前密码验证；修改后其他已签发的登录 token 将失效。如需更换登录名请用「修改用户名」。
+              需先输入当前密码验证；修改后其他已签发的登录 token 将失效。账号的增删与重置请到「用户管理」。
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3 py-4">

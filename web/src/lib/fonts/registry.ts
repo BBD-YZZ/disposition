@@ -21,7 +21,29 @@ const playfairDisplay = localFont({ src: "../../../node_modules/geist/dist/fonts
 const geistMono = localFont({ src: "../../../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2", variable: "--font-geist-mono" });
 const jetBrainsMono = localFont({ src: "../../../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2", variable: "--font-jetbrains-mono" });
 
+// 界面主字体：IBM Plex Sans / Plex Mono。数字与拉丁字有工程台账的骨架，
+// 中文仍走系统黑体；等宽只用于读数、ID 与代码。
+const plexSans = localFont({
+  src: [
+    { path: "../../../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "../../../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "../../../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2", weight: "600", style: "normal" },
+  ],
+  variable: "--font-plex",
+  display: "swap",
+});
+const plexMono = localFont({
+  src: [
+    { path: "../../../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "../../../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2", weight: "500", style: "normal" },
+  ],
+  variable: "--font-plex-mono",
+  display: "swap",
+});
+
 export const fontRegistry = {
+  plexSans: { label: "IBM Plex Sans", font: plexSans },
+  plexMono: { label: "IBM Plex Mono", font: plexMono },
   geist: { label: "Geist", font: geist },
   inter: { label: "Inter", font: inter },
   notoSans: { label: "Noto Sans", font: notoSans },

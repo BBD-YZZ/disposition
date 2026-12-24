@@ -11,6 +11,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
+      // 统一从页面顶部居中弹出，避免右下角难以察觉。
+      position="top-center"
+      offset={18}
+      closeButton
       icons={{
         success: (
           <CircleCheckIcon className="size-4" />
@@ -38,7 +42,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }
       toastOptions={{
         classNames: {
-          toast: "cn-toast",
+          toast: "cn-toast !w-auto min-w-[320px] max-w-[560px] items-start gap-2.5 px-3.5 py-3 shadow-lg",
+          title: "text-[13px] font-medium leading-snug",
+          description: "text-[12.5px] leading-relaxed text-muted-foreground",
+          closeButton: "left-auto! right-1! top-1!",
         },
       }}
       {...props}

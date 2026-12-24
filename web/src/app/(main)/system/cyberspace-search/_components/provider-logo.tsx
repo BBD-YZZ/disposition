@@ -106,7 +106,7 @@ export function ProviderLogo({ id }: { id: string }) {
   return (
     <span
       aria-hidden="true"
-      className="grid size-9 shrink-0 place-items-center rounded-lg bg-indigo-500/8 text-indigo-700 ring-1 ring-indigo-500/15 dark:bg-indigo-400/10 dark:text-indigo-300 dark:ring-indigo-400/20"
+      className="grid size-9 shrink-0 place-items-center rounded-lg bg-[var(--signal-trace)]/8 text-[var(--signal-trace)] ring-1 ring-indigo-500/15 dark:bg-[var(--signal-trace)]/10 dark:ring-indigo-400/20"
     >
       <Mark className="size-5" strokeWidth={1.75} />
     </span>

@@ -10,13 +10,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -38,12 +31,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { AgentEditor } from "@/components/agent-editor";
+import { Deck, DeckCell, DeckGrid, PageHeader, Signal } from "@/components/instrument";
 import { api } from "@/lib/api";
 import type { Agent } from "@/lib/types";
 
-// AgentGridCard is one clickable tile opening the agent's editor drawer. Custom
-// (non-builtin) agents get a delete button.
-function AgentGridCard({
+// AgentRow is one roster line: clicking it opens the agent's editor, custom
+// (non-builtin) agents get a delete action.
+function AgentRow({
   agent,
   onOpen,
   onDeleted,
@@ -62,71 +56,70 @@ function AgentGridCard({
     }
   }
   return (
-    <div className="hover:border-primary/50 group relative flex flex-col gap-2 rounded-lg border p-4 transition-colors">
-      <button type="button" onClick={onOpen} className="flex flex-col gap-2 text-left">
-        <div className="flex flex-wrap items-center gap-2">
-          <Bot className="text-muted-foreground size-4" />
-          <span className="text-sm font-medium">{agent.name}</span>
-          <span className="text-muted-foreground font-mono text-xs">{agent.key}</span>
+    <div className="group relative flex items-stretch transition-colors hover:bg-foreground/[0.03]">
+      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 flex-col gap-1 py-2.5 pl-3.5 text-left">
+        <span className="flex flex-wrap items-center gap-2">
+          <Bot className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="text-[13px] font-medium">{agent.name}</span>
+          <span className="tech text-[12px] text-muted-foreground">{agent.key}</span>
           {agent.builtin ? (
-            <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+            <Badge variant="secondary" className="px-1.5 py-0 text-[12px]">
               内置
             </Badge>
           ) : (
-            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+            <Badge variant="outline" className="px-1.5 py-0 text-[12px]">
               自定义
             </Badge>
           )}
           {!agent.enabled && (
-            <Badge variant="outline" className="text-destructive px-1.5 py-0 text-[10px]">
+            <Badge variant="outline" className="px-1.5 py-0 text-[12px] text-destructive">
               已停用
             </Badge>
           )}
-        </div>
-        <p className="text-muted-foreground line-clamp-2 min-h-8 text-xs">
-          {agent.description || "（无描述）"}
-        </p>
-        <div className="text-muted-foreground flex flex-wrap gap-1.5 text-[10px]">
-          <span
-            className="rounded border px-1.5 py-0.5"
-            title="该 agent 可见的 MCP 服务器绑定数，不是调用次数"
-          >
-            MCP 绑定 {agent.mcp_count ?? 0}
-          </span>
-          <span
-            className="rounded border px-1.5 py-0.5"
-            title="该 agent 可见的 Skill 绑定数，不是调用次数"
-          >
-            Skill 绑定 {agent.skill_count ?? 0}
-          </span>
-          <span className="rounded border px-1.5 py-0.5">工具 {agent.tool_count ?? 0}</span>
-        </div>
+        </span>
+        <span className="line-clamp-1 text-[12.5px] text-muted-foreground">{agent.description || "（无描述）"}</span>
       </button>
-      {!agent.builtin && (
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground hover:text-destructive absolute top-2 right-2 opacity-0 transition-opacity group-hover:opacity-100"
-            >
-              <Trash2Icon className="size-3.5" />
-            </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>删除 Agent「{agent.name}」？</AlertDialogTitle>
-              <AlertDialogDescription>
-                将一并删除它的提示词、变量、可见性与工具绑定。此操作不可撤销。
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>取消</AlertDialogCancel>
-              <AlertDialogAction onClick={del}>删除</AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      )}
+      <div className="hidden shrink-0 items-center gap-4 pr-3 md:flex">
+        <span className="flex items-baseline gap-1.5" title="该 agent 可见的 MCP 服务器绑定数，不是调用次数">
+          <span className="text-[12px] text-muted-foreground">MCP</span>
+          <span className="readout text-[13px]">{agent.mcp_count ?? 0}</span>
+        </span>
+        <span className="flex items-baseline gap-1.5" title="该 agent 可见的 Skill 绑定数，不是调用次数">
+          <span className="text-[12px] text-muted-foreground">技能</span>
+          <span className="readout text-[13px]">{agent.skill_count ?? 0}</span>
+        </span>
+        <span className="flex items-baseline gap-1.5">
+          <span className="text-[12px] text-muted-foreground">工具</span>
+          <span className="readout text-[13px]">{agent.tool_count ?? 0}</span>
+        </span>
+      </div>
+      <div className="flex w-10 shrink-0 items-center justify-center">
+        {!agent.builtin && (
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground/70 opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
+              >
+                <Trash2Icon className="size-3.5" />
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>删除 Agent「{agent.name}」？</AlertDialogTitle>
+                <AlertDialogDescription>
+                  将一并删除它的提示词、变量、可见性与工具绑定。此操作不可撤销。
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>取消</AlertDialogCancel>
+                <AlertDialogAction onClick={del}>删除</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
+      </div>
     </div>
   );
 }
@@ -228,41 +221,55 @@ export default function AgentsPage() {
   }, [reload]);
 
   const editing = agents.find((a) => a.key === editKey) ?? null;
+  const builtin = agents.filter((a) => a.builtin).length;
+  const disabled = agents.filter((a) => !a.enabled).length;
 
   return (
-    <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Agent</h1>
-          <p className="text-muted-foreground text-sm">
-            内置 Agent 的提示词/配置，以及自定义会话 Agent 的创建与管理
-          </p>
-        </div>
-        <CreateAgentDialog
-          onCreated={(key) => {
-            reload();
-            setEditKey(key);
-          }}
-        />
-      </div>
+    <div className="flex flex-1 flex-col gap-5">
+      <PageHeader
+        index="08"
+        channel="AGENTS / ROSTER"
+        title="智能体库"
+        subtitle="内置 Agent 的提示词与配置，以及自定义会话 Agent 的创建与管理"
+        meta={
+          <>
+            <Signal tone="ok" label="智能体库在线" pulse={false} />
+            <span className="tech text-[12px] text-muted-foreground">共 {agents.length} 个</span>
+          </>
+        }
+        actions={
+          <CreateAgentDialog
+            onCreated={(key) => {
+              reload();
+              setEditKey(key);
+            }}
+          />
+        }
+      />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Agent 清单</CardTitle>
-          <CardDescription>共 {agents.length} 个</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {agents.length === 0 ? (
-            <p className="text-muted-foreground py-6 text-center text-sm">（暂无 Agent）</p>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {agents.map((a) => (
-                <AgentGridCard key={a.key} agent={a} onOpen={() => setEditKey(a.key)} onDeleted={reload} />
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <DeckGrid cols={4}>
+        <DeckCell label="总数" value={agents.length} unit="个" hint="全部 Agent" tone="primary" />
+        <DeckCell label="内置" value={builtin} unit="个" hint="内置，提示词可改" />
+        <DeckCell label="自定义" value={agents.length - builtin} unit="个" hint="自定义会话助手" />
+        <DeckCell
+          label="已停用"
+          value={disabled}
+          unit="个"
+          hint={disabled ? "存在停用项" : "全部启用"}
+        />
+      </DeckGrid>
+
+      <Deck index="02" title="智能体清单" hint={`${agents.length} 个`}>
+        {agents.length === 0 ? (
+          <p className="border border-border/65 py-10 text-center text-[13px] text-muted-foreground">（暂无 Agent）</p>
+        ) : (
+          <div className="divide-y divide-border/50 border border-border/65">
+            {agents.map((a) => (
+              <AgentRow key={a.key} agent={a} onOpen={() => setEditKey(a.key)} onDeleted={reload} />
+            ))}
+          </div>
+        )}
+      </Deck>
 
       <Sheet open={!!editing} onOpenChange={(o) => !o && setEditKey(null)}>
         <SheetContent
@@ -276,7 +283,7 @@ export default function AgentsPage() {
                   {editing.name}
                   <span className="text-muted-foreground font-mono text-xs">{editing.key}</span>
                   {!editing.builtin && (
-                    <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                    <Badge variant="outline" className="px-1.5 py-0 text-[12px]">
                       自定义
                     </Badge>
                   )}

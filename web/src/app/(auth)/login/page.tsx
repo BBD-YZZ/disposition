@@ -101,8 +101,8 @@ export default function LoginPage() {
   if (checking) {
     return (
       <div role="status" className="flex min-h-dvh items-center justify-center gap-3 text-muted-foreground">
-        <span className="size-1.5 animate-pulse rounded-full bg-primary shadow-[0_0_10px_var(--primary)]" />
-        <span className="mono-label">initializing control deck…</span>
+        <span className="size-1.5 animate-pulse rounded-full bg-primary" />
+        <span className="text-[13px]">正在连接服务…</span>
       </div>
     );
   }
@@ -110,26 +110,11 @@ export default function LoginPage() {
   return (
     <div className="relative flex min-h-dvh items-center justify-center px-4 py-6 sm:px-6 lg:px-10">
       <div className="grid w-full max-w-6xl items-stretch gap-5 lg:grid-cols-[1.08fr_0.92fr]">
-        {/* Left panel — 品牌与控制台状态（大屏才显示） */}
-        <section className="glass-panel glass-edge animate-rise relative hidden overflow-hidden rounded-2xl lg:flex lg:flex-col lg:justify-between lg:p-10">
-          {/* 扫描雷达 */}
-          <div aria-hidden className="pointer-events-none absolute -top-28 -right-28 size-[32rem]">
-            <div className="absolute inset-0 rounded-full border border-primary/15" />
-            <div className="absolute inset-[13%] rounded-full border border-primary/12" />
-            <div className="absolute inset-[26%] rounded-full border border-primary/10" />
-            <div className="absolute inset-[39%] rounded-full border border-primary/15" />
-            <div
-              className="animate-radar absolute inset-0 rounded-full"
-              style={{
-                background: "conic-gradient(from 0deg, transparent 0deg, var(--glow-1) 30deg, transparent 62deg)",
-              }}
-            />
-            <div className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary shadow-[0_0_14px_var(--primary)]" />
-          </div>
-
+        {/* Left panel — 品牌与部署说明（大屏才显示） */}
+        <section className="glass-panel animate-rise relative hidden overflow-hidden rounded-[var(--radius)] lg:flex lg:flex-col lg:justify-between lg:p-10">
           <div className="relative flex items-center gap-2">
-            <span className="size-1.5 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_10px_rgb(52_211_153)]" />
-            <span className="mono-label text-foreground/70">disposition · control deck</span>
+            <span className="size-1.5 rounded-full bg-[var(--signal-ok)]" />
+            <span className="text-[12.5px] text-muted-foreground">本地部署 · 仅限授权测试</span>
           </div>
 
           <div className="relative space-y-6">
@@ -139,41 +124,41 @@ export default function LoginPage() {
               alt="Disposition"
               width={56}
               height={56}
-              className="size-14 object-contain drop-shadow-[0_0_18px_rgba(63,232,255,0.35)]"
+              className="size-14 object-contain"
             />
             <div className="space-y-3">
-              <h1 className="max-w-sm text-3xl font-semibold leading-tight tracking-tight">
+              <h1 className="max-w-sm font-semibold text-[32px] leading-[1.15] tracking-[-0.02em]">
                 自主渗透测试
-                <span className="glow-text block text-primary">指挥台</span>
+                <span className="block text-primary">指挥台</span>
               </h1>
-              <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+              <p className="max-w-sm text-[13.5px] text-muted-foreground leading-relaxed">
                 Agent 编排、资产测绘、流量取证与发现闭环，收敛在同一个控制台内。
               </p>
             </div>
           </div>
 
-          <dl className="relative grid gap-2 text-xs">
+          <dl className="relative grid gap-0 text-[13px]">
             {[
-              { icon: Server, label: "control plane", value: "online" },
-              { icon: Lock, label: "session", value: "http-only cookie" },
-              { icon: Tag, label: "build", value: version ? `v${version}` : "unknown" },
+              { icon: Server, label: "控制平面", value: "在线" },
+              { icon: Lock, label: "会话方式", value: "HttpOnly Cookie" },
+              { icon: Tag, label: "构建版本", value: version ? `v${version}` : "未知" },
             ].map(({ icon: Icon, label, value }) => (
               <div
                 key={label}
-                className="flex items-center justify-between gap-4 rounded-lg border border-border/60 bg-background/20 px-3 py-2"
+                className="flex items-center justify-between gap-4 border-border border-b py-2.5 last:border-0"
               >
                 <dt className="flex items-center gap-2 text-muted-foreground">
                   <Icon className="size-3.5" />
-                  <span className="mono-label">{label}</span>
+                  <span>{label}</span>
                 </dt>
-                <dd className="font-mono text-[11px] text-foreground/80">{value}</dd>
+                <dd className="tech text-[12.5px] text-foreground/80">{value}</dd>
               </div>
             ))}
           </dl>
         </section>
 
         {/* Right panel — 登录卡 */}
-        <section className="glass-panel glass-edge animate-rise relative overflow-hidden rounded-2xl p-6 [animation-delay:80ms] sm:p-8 lg:p-10">
+        <section className="glass-panel animate-rise relative overflow-hidden rounded-[var(--radius)] p-6 [animation-delay:80ms] sm:p-8 lg:p-10">
           {/* 小屏品牌行 */}
           <div className="mb-8 flex items-center gap-2.5 lg:hidden">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -184,19 +169,19 @@ export default function LoginPage() {
               height={32}
               className="size-8 object-contain"
             />
-            <span className="font-semibold tracking-tight">Disposition</span>
+            <span className="font-semibold text-[15px] tracking-[-0.01em]">Disposition</span>
           </div>
 
-          <div className="mb-8 space-y-2">
+          <div className="mb-8 space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="mono-label">secure access</span>
-              <span className="mono-label flex items-center gap-1.5 text-foreground/60">
-                <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
-                node ready
+              <span className="text-[12.5px] text-muted-foreground">安全登录</span>
+              <span className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
+                <span className="size-1.5 rounded-full bg-[var(--signal-ok)]" />
+                服务就绪
               </span>
             </div>
-            <h2 className="text-2xl font-semibold tracking-tight">登录</h2>
-            <p className="text-sm text-muted-foreground">欢迎回来，请输入密码以继续使用 Disposition</p>
+            <h2 className="font-semibold text-[24px] tracking-[-0.02em]">登录</h2>
+            <p className="text-[13px] text-muted-foreground">欢迎回来，请输入密码以继续使用 Disposition</p>
           </div>
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-5">
@@ -210,7 +195,7 @@ export default function LoginPage() {
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="账户名，默认 disposition"
                 autoComplete="username"
-                className="h-9 border-border/60 bg-input/20 font-mono text-sm tracking-wide focus-visible:border-primary/60 focus-visible:ring-primary/25"
+                className="h-9 border-border/60 bg-input/20 font-mono text-sm focus-visible:border-primary/60 focus-visible:ring-primary/25"
               />
             </div>
             <div className="space-y-1.5">
@@ -225,7 +210,7 @@ export default function LoginPage() {
                 placeholder="请输入密码"
                 autoFocus
                 autoComplete="current-password"
-                className="h-9 bg-input/20 font-mono tracking-[0.2em] focus-visible:border-primary/60 focus-visible:ring-primary/25"
+                className="h-9 bg-input/20 font-mono focus-visible:border-primary/60 focus-visible:ring-primary/25"
               />
             </div>
             <div className="flex items-start gap-2">
@@ -252,19 +237,14 @@ export default function LoginPage() {
                 {error}
               </p>
             )}
-            <Button
-              type="submit"
-              size="lg"
-              className="h-10 w-full font-medium shadow-[0_10px_30px_-14px_var(--primary)] transition-shadow hover:shadow-[0_14px_36px_-12px_var(--primary)]"
-              disabled={loading || !password || !agreed}
-            >
+            <Button type="submit" size="lg" className="h-10 w-full font-medium" disabled={loading || !password || !agreed}>
               {loading ? "登录中..." : "登录"}
             </Button>
           </form>
 
-          <div className="mt-8 flex items-center justify-between border-t border-border/50 pt-4">
-            <span className="mono-label">agpl-3.0</span>
-            <span className="mono-label">authorized testing only</span>
+          <div className="mt-8 flex items-center justify-between border-border border-t pt-4 text-[12px] text-muted-foreground">
+            <span>AGPL-3.0</span>
+            <span>仅限授权测试</span>
           </div>
         </section>
       </div>

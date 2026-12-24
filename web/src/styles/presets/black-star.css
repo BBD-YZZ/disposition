@@ -67,16 +67,17 @@ value: black-star
   --sidebar: oklch(0.125 0.022 274 / 0.75);
 }
 
-/* 星点层：三层不同密度的径向渐变平铺，叠加缓闪。 */
+/* 星点层：三层不同密度的径向渐变平铺，叠加缓闪。星点只用中性白灰，
+   不掺青/紫偏色——黑白星空靠明度差出层次，不靠色相。 */
 .starfield {
   opacity: 0;
   background-image:
     radial-gradient(1.2px 1.2px at 18% 24%, oklch(1 0 0 / 0.95), transparent 62%),
-    radial-gradient(1px 1px at 62% 12%, oklch(0.92 0.04 220 / 0.85), transparent 62%),
+    radial-gradient(1px 1px at 62% 12%, oklch(0.93 0 0 / 0.85), transparent 62%),
     radial-gradient(1.4px 1.4px at 84% 46%, oklch(1 0 0 / 0.9), transparent 60%),
-    radial-gradient(1px 1px at 34% 68%, oklch(0.9 0.06 300 / 0.8), transparent 62%),
+    radial-gradient(1px 1px at 34% 68%, oklch(0.9 0 0 / 0.8), transparent 62%),
     radial-gradient(1.6px 1.6px at 74% 78%, oklch(1 0 0 / 0.85), transparent 60%),
-    radial-gradient(1px 1px at 8% 86%, oklch(0.92 0.05 210 / 0.75), transparent 62%),
+    radial-gradient(1px 1px at 8% 86%, oklch(0.92 0 0 / 0.75), transparent 62%),
     radial-gradient(1.1px 1.1px at 46% 38%, oklch(1 0 0 / 0.7), transparent 62%),
     radial-gradient(1px 1px at 92% 8%, oklch(1 0 0 / 0.6), transparent 62%);
   background-size:

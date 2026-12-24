@@ -11,6 +11,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 
+import { Deck, DeckCell, DeckGrid, PageHeader, Signal } from "@/components/instrument";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,17 +41,9 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import type {
   InterceptAction,
   InterceptRule,
@@ -68,16 +61,6 @@ function fmtTokens(n: number): string {
   return String(n);
 }
 
-// JudgeStat 是一块统计数字(标签 + 数值)。
-function JudgeStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border bg-muted/20 px-3 py-2">
-      <div className="text-[10px] text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold tabular-nums">{value}</div>
-    </div>
-  );
-}
-
 // JudgeSparkbars 用纯 div 画近 N 天每日消耗(输入+输出)的迷你柱图,免图表库依赖。
 function JudgeSparkbars({ daily }: { daily: JudgeDayUsage[] }) {
   const max = Math.max(1, ...daily.map((d) => d.input_tokens + d.output_tokens));
@@ -90,8 +73,8 @@ function JudgeSparkbars({ daily }: { daily: JudgeDayUsage[] }) {
           <div
             key={d.date}
             title={`${d.date} · ${d.calls} 次 · ${fmtTokens(total)} tokens`}
-            className="min-w-[2px] flex-1 rounded-sm bg-violet-500/60 hover:bg-violet-500"
-            style={{ height: `${h}%` }}
+            className="min-w-[2px] flex-1 opacity-70 transition-opacity hover:opacity-100"
+            style={{ height: `${h}%`, background: "var(--signal-trace)" }}
           />
         );
       })}
@@ -174,19 +157,20 @@ const defaultForm = (): RuleForm => ({
 
 // ---- small components ----
 
-function ActionBadge({ action }: { action: InterceptAction }) {
-  if (action === "allow") return <Badge variant="secondary">允许</Badge>;
-  if (action === "deny")  return <Badge variant="destructive">禁止</Badge>;
-  return <Badge variant="outline" className="border-amber-400 text-amber-600">申请</Badge>;
+function ActionSignal({ action }: { action: InterceptAction }) {
+  if (action === "allow") return <Signal tone="ok" label="允许" pulse={false} />;
+  if (action === "deny") return <Signal tone="bad" label="禁止" pulse={false} />;
+  return <Signal tone="warn" label="申请" pulse={false} />;
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="space-y-1.5">
-      <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-        {label}
-      </Label>
-      {children}
+    <div className="grid gap-1.5 border-border/40 border-b py-2.5 sm:grid-cols-[104px_minmax(0,1fr)] sm:items-start sm:gap-4">
+      <Label className="mono-label pt-1.5 text-[12px] leading-4">{label}</Label>
+      <div className="min-w-0">
+        {children}
+        {hint && <div className="mt-1 text-[12px] text-muted-foreground">{hint}</div>}
+      </div>
     </div>
   );
 }
@@ -276,76 +260,79 @@ function JudgeCard() {
   }
 
   return (
-    <div className="space-y-4">
-      {/* 启用开关 —— 独立高亮条 */}
-      <div
-        className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-3 ${
-          cfg.enabled ? "border-violet-400/50 bg-violet-50/40 dark:bg-violet-950/20" : "bg-muted/40"
-        }`}
-      >
-        <div className="flex items-center gap-2.5">
-          <BotIcon className={`h-5 w-5 shrink-0 ${cfg.enabled ? "text-violet-600" : "text-muted-foreground"}`} />
-          <div>
-            <p className="text-sm font-semibold leading-tight">模型兜底审批</p>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              在<span className="font-medium text-foreground">拦截范围</span>内、且<span className="font-medium text-foreground">没有任何拦截规则命中</span>的命令，才由模型做语义判断（放行 / 转人工 / 拦截）
+    <div className="flex flex-col gap-5">
+      {/* 启用开关 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border border-border/65 px-3.5 py-3">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <BotIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-[13.5px]">模型兜底审批</span>
+              <Signal tone={cfg.enabled ? "ok" : "warn"} label={cfg.enabled ? "已启用" : "未启用"} pulse={false} />
+            </div>
+            <p className="mt-1 text-[12.5px] text-muted-foreground">
+              在拦截范围内、且没有任何拦截规则命中的命令，才由模型做语义判断（放行 / 转人工 / 拦截）
             </p>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="text-xs text-muted-foreground">{cfg.enabled ? "已启用" : "未启用"}</span>
-          <Switch checked={cfg.enabled} disabled={loading} onCheckedChange={(v) => patch({ enabled: v })} />
-        </div>
+        <Switch checked={cfg.enabled} disabled={loading} onCheckedChange={(v) => patch({ enabled: v })} />
       </div>
 
       {/* 审批 Token 用量统计(全局累计,独立于各模型配置) */}
       {cfg.enabled && usage && (
-        <Card>
-          <CardContent className="p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium">审批 Token 消耗</p>
-                <p className="text-xs text-muted-foreground">
-                  模型兜底审批累计用量,单独计量(worker=judge),不与各模型配置的统计混在一起
-                </p>
-              </div>
-              <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={loadUsage}>
-                刷新
-              </Button>
-            </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-              <JudgeStat label="审批调用" value={usage.calls.toLocaleString()} />
-              <JudgeStat label="输入 Token" value={fmtTokens(usage.input_tokens)} />
-              <JudgeStat label="输出 Token" value={fmtTokens(usage.output_tokens)} />
-              <JudgeStat label="缓存读" value={fmtTokens(usage.cache_read_tokens)} />
-              <JudgeStat label="缓存写" value={fmtTokens(usage.cache_write_tokens)} />
-            </div>
+        <Deck
+          index="03"
+          title="审批 TOKEN 消耗"
+          hint="worker=judge"
+          actions={
+            <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={loadUsage}>
+              刷新
+            </Button>
+          }
+        >
+          <div className="flex flex-col gap-4">
+            <p className="text-[12.5px] text-muted-foreground">
+              模型兜底审批累计用量,单独计量(worker=judge),不与各模型配置的统计混在一起
+            </p>
+            <DeckGrid cols={3}>
+              <DeckCell label="审批调用" value={usage.calls.toLocaleString()} tone="primary" />
+              <DeckCell label="输入 Token" value={fmtTokens(usage.input_tokens)} tone="trace" />
+              <DeckCell label="输出 Token" value={fmtTokens(usage.output_tokens)} tone="trace" />
+              <DeckCell label="缓存读" value={fmtTokens(usage.cache_read_tokens)} tone="ok" />
+              <DeckCell label="缓存写" value={fmtTokens(usage.cache_write_tokens)} tone="ok" />
+              <DeckCell
+                label="合计"
+                value={fmtTokens(usage.input_tokens + usage.output_tokens)}
+                tone="primary"
+                hint="输入 + 输出"
+              />
+            </DeckGrid>
             {usage.daily.length > 0 && (
-              <div className="mt-4">
-                <p className="mb-2 text-[10px] uppercase tracking-wider text-muted-foreground">
-                  近 30 天每日消耗(输入 + 输出)
-                </p>
+              <div className="flex flex-col gap-2">
+                <span className="mono-label text-[12px]">近 30 天每日消耗(输入 + 输出)</span>
                 <JudgeSparkbars daily={usage.daily} />
               </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </Deck>
       )}
 
       {cfg.enabled && (
-        <div className="grid gap-4 lg:grid-cols-5">
+        <div className="grid gap-5 lg:grid-cols-5">
           {/* 左:提示词编辑器(直接展开,主区域) */}
-          <Card className="lg:col-span-3">
-            <CardContent className="flex h-full flex-col gap-2 p-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium">审批提示词</p>
-                  <p className="text-xs text-muted-foreground">模型据此判定 ALLOW / ASK / DENY，可直接编辑</p>
-                </div>
-                <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={restorePrompt} disabled={saving}>
-                  恢复默认模板
-                </Button>
-              </div>
+          <Deck
+            index="04"
+            title="审批提示词"
+            hint="允许 / 询问 / 禁止"
+            className="lg:col-span-3"
+            actions={
+              <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={restorePrompt} disabled={saving}>
+                恢复默认模板
+              </Button>
+            }
+          >
+            <div className="flex flex-col gap-2">
+              <p className="text-[12.5px] text-muted-foreground">模型据此判定 ALLOW / ASK / DENY，可直接编辑</p>
               <Textarea
                 className="min-h-[22rem] flex-1 resize-none font-mono text-xs leading-relaxed"
                 value={cfg.prompt}
@@ -353,55 +340,52 @@ function JudgeCard() {
                 placeholder="留空使用内置模板"
                 spellCheck={false}
               />
-              <p className="text-right text-[11px] text-muted-foreground">{cfg.prompt.length} 字</p>
-            </CardContent>
-          </Card>
+              <p className="text-right text-[12.5px] text-muted-foreground">{cfg.prompt.length} 字</p>
+            </div>
+          </Deck>
 
           {/* 右:判定参数(设置栏) */}
-          <Card className="lg:col-span-2">
-            <CardContent className="space-y-5 p-4">
-              <div className="space-y-4">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">判定模型与策略</p>
-                <Field label="审批模型">
-                  <Select value={String(cfg.profile_id || 0)} onValueChange={(v) => patch({ profile_id: Number(v) })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={FOLLOW_ACTIVE}>跟随激活配置</SelectItem>
-                      {profiles.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>
-                          {p.name}（{p.model}）
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-                <Field label="模型判定超时（秒）">
-                  <Input
-                    type="number"
-                    min={1}
-                    value={cfg.timeout_seconds}
-                    onChange={(e) => {
-                      const n = parseInt(e.target.value, 10);
-                      if (n > 0) patch({ timeout_seconds: n });
-                    }}
-                  />
-                </Field>
-                <Field label="模型失败时（出错 / 超时 / 无法解析）">
-                  <Select value={cfg.fail_action} onValueChange={(v) => patch({ fail_action: v as JudgeConfig["fail_action"] })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="allow">放行</SelectItem>
-                      <SelectItem value="ask">转人工审批</SelectItem>
-                      <SelectItem value="deny">拦截</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
-              </div>
+          <Deck index="05" title="判定模型与策略" className="lg:col-span-2">
+            <div className="flex flex-col">
+              <Field label="审批模型">
+                <Select value={String(cfg.profile_id || 0)} onValueChange={(v) => patch({ profile_id: Number(v) })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={FOLLOW_ACTIVE}>跟随激活配置</SelectItem>
+                    {profiles.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name}（{p.model}）
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="模型判定超时（秒）">
+                <Input
+                  type="number"
+                  min={1}
+                  value={cfg.timeout_seconds}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value, 10);
+                    if (n > 0) patch({ timeout_seconds: n });
+                  }}
+                />
+              </Field>
+              <Field label="模型失败时（出错 / 超时 / 无法解析）">
+                <Select value={cfg.fail_action} onValueChange={(v) => patch({ fail_action: v as JudgeConfig["fail_action"] })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="allow">放行</SelectItem>
+                    <SelectItem value="ask">转人工审批</SelectItem>
+                    <SelectItem value="deny">拦截</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
 
-              <Separator />
-
-              <div className="space-y-4">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">人工审批（模型判为「转人工」时）</p>
+            <div className="pt-4">
+              <span className="mono-label text-[12px]">人工审批（模型判为「转人工」时）</span>
+              <div className="mt-1 flex flex-col">
                 <Field label="审批等待超时（秒）">
                   <Input
                     type="number"
@@ -423,8 +407,8 @@ function JudgeCard() {
                   </Select>
                 </Field>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </Deck>
         </div>
       )}
 
@@ -600,53 +584,80 @@ export default function InterceptPage() {
 
   const toolGroups = React.useMemo(() => groupTools(allTools), [allTools]);
 
+  const enabledCount = rules.filter((r) => r.enabled).length;
+  const denyCount = rules.filter((r) => r.action === "deny").length;
+  const askCount = rules.filter((r) => r.action === "ask").length;
+  const allowCount = rules.filter((r) => r.action === "allow").length;
+
   // ---- render ----
 
   return (
     <div className="flex flex-1 flex-col gap-5 p-6">
+      <PageHeader
+        index="14"
+        channel="INTERCEPT / RULES"
+        title="命令拦截"
+        subtitle="工具执行前先按拦截规则匹配；未命中的命令可交由模型兜底判定"
+        meta={
+          <>
+            <Signal
+              tone={scopeTools.length ? "ok" : "warn"}
+              label={scopeTools.length ? `覆盖 ${scopeTools.length} 个工具` : "未覆盖工具"}
+              pulse={false}
+            />
+            <span className="tech text-[12px] text-muted-foreground">{rules.length} 条规则</span>
+          </>
+        }
+        actions={
+          <Button onClick={openNew} size="sm" className="shrink-0">
+            <PlusIcon className="size-4" />
+            新建规则
+          </Button>
+        }
+      />
 
-      {/* ---- header ---- */}
-      <div className="flex items-center gap-2.5">
-        <ShieldAlertIcon className="h-5 w-5 shrink-0" />
-        <div>
-          <h1 className="text-lg font-semibold leading-tight">命令拦截</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            工具执行前先按拦截规则匹配；未命中的命令可交由模型兜底判定
-          </p>
-        </div>
-      </div>
+      <DeckGrid cols={4}>
+        <DeckCell label="总数" value={rules.length} unit="条" hint="全部拦截规则" tone="primary" />
+        <DeckCell
+          label="已启用"
+          value={enabledCount}
+          unit="条"
+          hint={rules.length - enabledCount ? `${rules.length - enabledCount} 条停用` : "全部启用"}
+          tone="ok"
+        />
+        <DeckCell label="动作分布" value={`${denyCount}/${askCount}/${allowCount}`} hint="禁止 / 申请 / 允许" tone="trace" />
+        <DeckCell
+          label="作用范围"
+          value={scopeTools.length}
+          unit="个工具"
+          hint={scopeTools.length ? "进入拦截的工具" : "未启用任何工具"}
+          tone={scopeTools.length ? "ok" : "warn"}
+        />
+      </DeckGrid>
 
       {/* ---- 拦截范围信息条（规则匹配与模型兜底共用：不在范围内的工具两者都不介入）---- */}
-      <div
-        className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 ${
-          scopeTools.length === 0
-            ? "border-amber-400/60 bg-amber-50/50 dark:bg-amber-950/20"
-            : "bg-muted/40"
-        }`}
-      >
-        <div className="flex min-w-0 items-center gap-2 text-sm">
-          <ListFilterIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="shrink-0 font-medium">拦截范围</span>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-border/60 border-b pb-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <ListFilterIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="mono-label shrink-0 text-[12px]">拦截范围</span>
           {scopeTools.length === 0 ? (
-            <span className="text-amber-700 dark:text-amber-500">
-              未启用任何工具 — 拦截规则与模型兜底均不会生效
-            </span>
+            <>
+              <Signal tone="warn" label="未覆盖工具" pulse={false} />
+              <span className="text-[12.5px]" style={{ color: "var(--signal-warn)" }}>
+                未启用任何工具 — 拦截规则与模型兜底均不会生效
+              </span>
+            </>
           ) : (
             <>
-              <Badge variant="secondary" className="shrink-0">{scopeTools.length} 个工具</Badge>
-              <span className="truncate text-muted-foreground" title={scopeTools.join("、")}>
+              <span className="tech shrink-0 text-[12px] text-muted-foreground">{scopeTools.length} 个工具</span>
+              <span className="tech truncate text-[12px] text-muted-foreground/80" title={scopeTools.join("、")}>
                 {scopeTools.join("、")}
               </span>
             </>
           )}
         </div>
-        <Button
-          variant={scopeTools.length === 0 ? "default" : "outline"}
-          size="sm"
-          className="shrink-0"
-          onClick={openScope}
-        >
-          <ListFilterIcon className="h-4 w-4" />
+        <Button variant="ghost" size="sm" className="shrink-0" onClick={openScope}>
+          <ListFilterIcon className="size-4" />
           调整范围
         </Button>
       </div>
@@ -654,103 +665,90 @@ export default function InterceptPage() {
       <Tabs defaultValue="rules" className="flex-1">
         <TabsList>
           <TabsTrigger value="rules">拦截规则</TabsTrigger>
-          <TabsTrigger value="judge">模型配置</TabsTrigger>
+          <TabsTrigger value="judge">判定模型</TabsTrigger>
         </TabsList>
 
         {/* ---- tab: 拦截规则 ---- */}
         <TabsContent value="rules" className="mt-4 flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-muted-foreground">
-              按优先级（数字越大越先）逐条匹配，首条命中的规则生效
-            </p>
-            <Button onClick={openNew} size="sm" className="shrink-0">
-              <PlusIcon className="h-4 w-4" />
-              新建规则
-            </Button>
-          </div>
-
-          <Card>
-            <CardContent className="p-0">
-          {loading ? (
-            <p className="p-6 text-sm text-muted-foreground">加载中…</p>
-          ) : rules.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-              <ShieldAlertIcon className="h-8 w-8 text-muted-foreground/40" />
-              <p className="text-sm text-muted-foreground">暂无规则</p>
-              <Button size="sm" variant="outline" onClick={openNew}>
-                <PlusIcon className="h-4 w-4" />
-                新建第一条规则
-              </Button>
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-[72px]">优先级</TableHead>
-                  <TableHead>名称</TableHead>
-                  <TableHead className="w-[90px]">目标</TableHead>
-                  <TableHead className="w-[80px]">类型</TableHead>
-                  <TableHead>模式</TableHead>
-                  <TableHead className="w-[72px]">策略</TableHead>
-                  <TableHead className="w-[64px] text-center">启用</TableHead>
-                  <TableHead className="w-[80px]" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rules.map((rule) => (
-                  <TableRow key={rule.id} className={!rule.enabled ? "opacity-40" : ""}>
-                    <TableCell>
-                      <span className="font-mono text-xs tabular-nums">{rule.priority}</span>
-                    </TableCell>
-                    <TableCell className="font-medium text-sm">{rule.name}</TableCell>
-                    <TableCell>
-                      <span className="text-xs text-muted-foreground">
-                        {rule.match_target === "tool_name" ? "工具名" : "输入内容"}
+          <Deck index="02" title="规则清单" hint={`${rules.length} 条`}>
+            <div className="flex flex-col gap-3">
+              <p className="text-[12.5px] text-muted-foreground">
+                按优先级（数字越大越先）逐条匹配，首条命中的规则生效
+              </p>
+              {loading ? (
+                <p className="tech border border-border/65 py-10 text-center text-[12.5px] text-muted-foreground">
+                  加载中…
+                </p>
+              ) : rules.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-3 border border-border/65 py-14 text-center">
+                  <ShieldAlertIcon className="size-6 text-muted-foreground/40" />
+                  <p className="tech text-[12.5px] text-muted-foreground">（暂无规则）</p>
+                  <Button size="sm" variant="outline" onClick={openNew}>
+                    <PlusIcon className="size-4" />
+                    新建第一条规则
+                  </Button>
+                </div>
+              ) : (
+                <div className="divide-y divide-border/50 border border-border/65">
+                  <div className="hidden items-center gap-3 border-border/60 border-b px-3 py-2 lg:flex">
+                    <span className="mono-label w-12 text-[12px]">优先级</span>
+                    <span className="mono-label min-w-0 flex-1 text-[12px]">规则 / 模式</span>
+                    <span className="mono-label w-20 text-[12px]">动作</span>
+                    <span className="mono-label w-32 text-[12px]">状态</span>
+                    <span className="mono-label w-16 text-right text-[12px]">操作</span>
+                  </div>
+                  {rules.map((rule) => (
+                    <div
+                      key={rule.id}
+                      className={cn(
+                        "flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 transition-colors hover:bg-foreground/[0.03]",
+                        !rule.enabled && "opacity-55",
+                      )}
+                    >
+                      <span className="readout w-12 text-[12.5px]">{rule.priority}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13.5px] font-medium">{rule.name}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <code className="min-w-0 truncate font-mono text-[12.5px] text-muted-foreground">
+                            {rule.pattern}
+                          </code>
+                          <span className="tech shrink-0 text-[11.5px] text-muted-foreground/80">
+                            {rule.match_target === "tool_name" ? "工具名" : "输入内容"} ·{" "}
+                            {rule.match_type === "regex" ? "正则" : "字符串"}
+                          </span>
+                        </span>
                       </span>
-                    </TableCell>
-                    <TableCell>
-                      <span className="text-xs text-muted-foreground">
-                        {rule.match_type === "regex" ? "正则" : "字符串"}
+                      <span className="w-20">
+                        <ActionSignal action={rule.action} />
                       </span>
-                    </TableCell>
-                    <TableCell className="max-w-[220px]">
-                      <code className="block truncate rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
-                        {rule.pattern}
-                      </code>
-                    </TableCell>
-                    <TableCell>
-                      <ActionBadge action={rule.action} />
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Switch
-                        checked={rule.enabled}
-                        onCheckedChange={() => handleToggle(rule)}
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-0.5">
+                      <span className="flex w-32 items-center gap-2">
+                        <Switch checked={rule.enabled} onCheckedChange={() => handleToggle(rule)} />
+                        <Signal tone={rule.enabled ? "ok" : "warn"} label={rule.enabled ? "启用" : "关闭"} pulse={false} />
+                      </span>
+                      <span className="ml-auto flex w-16 items-center justify-end gap-0.5">
                         <Button
-                          size="icon" variant="ghost" className="h-7 w-7"
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 text-muted-foreground/70 hover:text-foreground"
                           onClick={() => openEdit(rule)}
                         >
                           <PencilIcon className="h-3.5 w-3.5" />
                         </Button>
                         <Button
-                          size="icon" variant="ghost"
-                          className="h-7 w-7 text-destructive hover:text-destructive"
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 text-muted-foreground/70 hover:text-destructive"
                           onClick={() => handleDelete(rule.id)}
                         >
                           <Trash2Icon className="h-3.5 w-3.5" />
                         </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-            </CardContent>
-          </Card>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </Deck>
         </TabsContent>
 
         {/* ---- tab: 模型配置 ---- */}
@@ -769,7 +767,7 @@ export default function InterceptPage() {
             </SheetDescription>
           </SheetHeader>
 
-          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
+          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-2">
             <Field label="名称">
               <Input
                 placeholder="给规则起个名字"
@@ -785,8 +783,6 @@ export default function InterceptPage() {
                 onChange={(e) => set({ priority: parseInt(e.target.value) || 0 })}
               />
             </Field>
-
-            <Separator />
 
             <Field label="匹配目标">
               <Select
@@ -825,11 +821,11 @@ export default function InterceptPage() {
                 <p className="text-xs text-destructive mt-1">{regexErr}</p>
               )}
               {regexWarn && (
-                <p className="text-xs text-amber-600 mt-1">包含 Go RE2 扩展语法（如 <code className="font-mono">(?i)</code>），浏览器无法预览，提交后由服务端验证</p>
+                <p className="mt-1 text-[12.5px]" style={{ color: "var(--signal-warn)" }}>
+                  包含 Go RE2 扩展语法（如 <code className="font-mono">(?i)</code>），浏览器无法预览，提交后由服务端验证
+                </p>
               )}
             </Field>
-
-            <Separator />
 
             <Field label="拦截策略">
               <Select
@@ -859,11 +855,10 @@ export default function InterceptPage() {
 
             {form.action === "ask" && (
               <>
-                <Separator />
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-3 border-border/40 border-b py-2.5">
                   <div>
-                    <p className="text-sm font-medium">启用审批超时</p>
-                    <p className="text-xs text-muted-foreground">超时后自动处置，不再等待</p>
+                    <p className="text-[13px] font-medium">启用审批超时</p>
+                    <p className="mt-0.5 text-[12px] text-muted-foreground">超时后自动处置，不再等待</p>
                   </div>
                   <Switch
                     checked={form.timeout_enabled}
@@ -871,12 +866,11 @@ export default function InterceptPage() {
                   />
                 </div>
                 {form.timeout_enabled && (
-                  <div className="flex items-end gap-3">
+                  <div className="flex flex-col">
                     <Field label="超时时间（秒）">
                       <Input
                         type="number"
                         min={5}
-                        className="w-28"
                         value={form.timeout_seconds}
                         onChange={(e) => {
                           const n = parseInt(e.target.value, 10);
@@ -889,7 +883,7 @@ export default function InterceptPage() {
                         value={form.timeout_action}
                         onValueChange={(v) => set({ timeout_action: v as "deny" | "allow" })}
                       >
-                        <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="deny">自动拒绝</SelectItem>
                           <SelectItem value="allow">自动允许</SelectItem>
@@ -901,9 +895,7 @@ export default function InterceptPage() {
               </>
             )}
 
-            <Separator />
-
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 py-3">
               <Switch
                 id="rule-enabled"
                 checked={form.enabled}
@@ -942,12 +934,12 @@ export default function InterceptPage() {
               toolGroups.map((group, gi) => (
                 <div key={group.label}>
                   {gi > 0 && <Separator className="mb-5" />}
-                  <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+                  <p className="mono-label mb-2 text-[12px]">
                     {group.label}
                   </p>
                   <div className="space-y-0.5">
                     {group.tools.map((t) => (
-                      <div key={t.key} className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-muted/50">
+                      <div key={t.key} className="flex items-center gap-3 px-2 py-1.5 hover:bg-foreground/[0.03]">
                         <Switch
                           id={`scope-${t.key}`}
                           checked={enabledTools.has(t.key)}
@@ -957,11 +949,11 @@ export default function InterceptPage() {
                           <div className="flex items-center gap-1.5">
                             <span className="font-mono text-sm">{t.key}</span>
                             {(t.kind && t.kind !== "builtin") && (
-                              <Badge variant="outline" className="px-1 py-0 text-[10px]">{t.kind}</Badge>
+                              <Badge variant="outline" className="px-1 py-0 text-[12px]">{t.kind}</Badge>
                             )}
                           </div>
                           {t.description && (
-                            <p className="text-[11px] text-muted-foreground line-clamp-1">{t.description}</p>
+                            <p className="text-[12.5px] text-muted-foreground line-clamp-1">{t.description}</p>
                           )}
                         </label>
                       </div>

@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import * as React from "react";
 
@@ -11,13 +11,13 @@ import {
   FilterXIcon,
   ListChecksIcon,
   Loader2Icon,
-  RadioTowerIcon,
   SearchIcon,
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { HttpCodeBlock } from "@/components/http-code-block";
+import { PageHeader, SectionBand, Signal } from "@/components/instrument";
 import { LinkTrafficDialog } from "@/components/link-traffic-dialog";
 import {
   AlertDialog,
@@ -67,15 +67,22 @@ function fmtBytes(n: number) {
 }
 
 function statusTone(status: number) {
-  if (status >= 500) return "text-red-500";
-  if (status >= 400) return "text-amber-500";
-  if (status >= 300) return "text-blue-500";
-  if (status >= 200) return "text-emerald-500";
+  if (status >= 500) return "text-[var(--signal-bad)]";
+  if (status >= 400) return "text-[var(--signal-warn)]";
+  if (status >= 300) return "text-[var(--signal-trace)]";
+  if (status >= 200) return "text-[var(--signal-ok)]";
   return "text-muted-foreground";
 }
 
 function MethodBadge({ method }: { method: string }) {
-  return <Badge className="shrink-0 font-mono">{method}</Badge>;
+  return (
+    <Badge
+      variant="outline"
+      className="shrink-0 rounded-[3px] px-1.5 font-mono text-[11px] font-medium tracking-[0.04em] text-muted-foreground"
+    >
+      {method}
+    </Badge>
+  );
 }
 
 // Older captures may predate Host persistence because net/http keeps Host
@@ -126,6 +133,7 @@ export default function TrafficPage() {
   // response-size range. Text inputs are debounced like host/query; the status
   // select applies immediately.
   const [body, setBody] = React.useState("");
+  const [advOpen, setAdvOpen] = React.useState(false);
   const [bodyQ, setBodyQ] = React.useState("");
   const [path, setPath] = React.useState("");
   const [pathQ, setPathQ] = React.useState("");
@@ -339,29 +347,21 @@ export default function TrafficPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">流量</h1>
-          <p className="text-muted-foreground text-sm">全局录制代理 · 所有 HTTP 往来</p>
-        </div>
-        <div className="flex items-center gap-4 text-sm">
-          <span
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium",
-              traffic?.enabled
-                ? "border-emerald-500/20 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                : "border-transparent bg-muted text-muted-foreground",
-            )}
-          >
-            <RadioTowerIcon className="size-3.5" />
-            {traffic?.enabled ? "录制中" : "已停用"}
-          </span>
-          {traffic?.proxy && <span className="font-mono text-xs text-muted-foreground">{traffic.proxy}</span>}
-          <span className="text-xs text-muted-foreground">
-            共 <span className="tabular-nums">{traffic?.count ?? 0}</span> 条
-          </span>
-        </div>
-      </div>
+      <PageHeader
+        index="04"
+        channel="TRAFFIC / TAP"
+        title="流量分析"
+        subtitle="全局录制代理 · 所有 HTTP 往来"
+        meta={
+          <>
+            <Signal tone={traffic?.enabled ? "ok" : "warn"} label={traffic?.enabled ? "录制中" : "已停用"} />
+            {traffic?.proxy && <span className="tech text-[12px] text-muted-foreground">{traffic.proxy}</span>}
+            <span className="tech text-[12px] text-muted-foreground tabular-nums">共 {traffic?.count ?? 0} 条</span>
+          </>
+        }
+      />
+
+      <SectionBand index="02" label="流量记录" note={`共 ${traffic?.count ?? 0} 条`} />
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
@@ -464,10 +464,10 @@ export default function TrafficPage() {
           onClick={() => setDeleteMode("filter")}
         >
           <Trash2Icon className="size-3.5" />
-          删除该目标
+          删除目标
         </Button>
         {/* Outline rather than a second destructive button: this one ignores every
-            filter, so it must not look one mis-click away from "删除该目标". */}
+            filter, so it must not look one mis-click away from "删除目标". */}
         <Button
           variant="outline"
           size="sm"
@@ -542,9 +542,21 @@ export default function TrafficPage() {
         </div>
       </div>
 
-      {/* Advanced filters (issue #177): narrow 660k+ exchanges down to the one packet. */}
-      <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-1.5">
-        <span className="pl-1 text-xs font-medium text-muted-foreground">高级筛选</span>
+      {/* Advanced filters (issue #177): narrow 660k+ exchanges down to the one packet.
+          默认收起,给表格让出一行高度;启用过筛选时标题右侧标出状态。 */}
+      <div className="rounded-md border bg-muted/30">
+        <button
+          type="button"
+          aria-expanded={advOpen}
+          onClick={() => setAdvOpen((v) => !v)}
+          className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ChevronRightIcon className={cn("size-3.5 transition-transform", advOpen && "rotate-90")} />
+          高级筛选
+          {hasAdvancedFilter && <span className="text-primary">· 已应用</span>}
+        </button>
+        {advOpen && (
+        <div className="flex flex-wrap items-center gap-2 border-t px-2 py-2">
         <div className="relative w-56">
           <Input
             placeholder="响应内容（正文关键词，≥3字）"
@@ -600,6 +612,8 @@ export default function TrafficPage() {
             清除筛选
           </Button>
         ) : null}
+        </div>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -644,7 +658,7 @@ export default function TrafficPage() {
                     onSort={toggleSort}
                     className="w-36"
                   />
-                  <TableHead className="w-44">host</TableHead>
+                  <TableHead className="w-44">主机</TableHead>
                   <TableHead className="w-20">方法</TableHead>
                   <TableHead>URL</TableHead>
                   <SortableHead
@@ -655,7 +669,7 @@ export default function TrafficPage() {
                     onSort={toggleSort}
                     className="w-20"
                   />
-                  <TableHead className="w-36">content-type</TableHead>
+                  <TableHead className="w-36">类型</TableHead>
                   <SortableHead
                     field="resp_len"
                     label="响应长度"
@@ -743,8 +757,8 @@ export default function TrafficPage() {
               </SheetHeader>
               <Tabs defaultValue="request" className="min-h-0 flex-1 gap-0">
                 <TabsList className="mx-5 mt-4 grid w-auto grid-cols-2">
-                  <TabsTrigger value="request">请求 Request</TabsTrigger>
-                  <TabsTrigger value="response">响应 Response</TabsTrigger>
+                  <TabsTrigger value="request">请求报文</TabsTrigger>
+                  <TabsTrigger value="response">响应报文</TabsTrigger>
                 </TabsList>
                 <TabsContent value="request" className="min-h-0 overflow-auto">
                   {detailLoading ? (

@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArchiveIcon, ArrowLeftIcon, BrainIcon, CheckIcon, CircleAlertIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader, Signal } from "@/components/instrument";
 import { StatusBadge } from "@/components/status-badge";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
 import { TaskRunWindowStatus } from "@/components/task-run-window";
@@ -32,7 +33,6 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -52,16 +52,16 @@ import { RetestsTab } from "./_tabs/retests-tab";
 import { SessionsTab } from "./_tabs/sessions-tab";
 
 const TABS = [
-  { value: "sessions", label: "会话" },
-  { value: "overview", label: "总览" },
+  { value: "sessions", label: "任务会话" },
+  { value: "overview", label: "任务总览" },
   { value: "graph", label: "探索链路" },
-  { value: "broadcast", label: "播报板" },
-  { value: "findings", label: "发现" },
-  { value: "retests", label: "复测" },
+  { value: "broadcast", label: "任务播报" },
+  { value: "findings", label: "漏洞发现" },
+  { value: "retests", label: "漏洞复测" },
   { value: "assets", label: "测试资产" },
-  { value: "coverage", label: "资产覆盖图" },
+  { value: "coverage", label: "覆盖图谱" },
   { value: "intercept", label: "拦截审批" },
-  { value: "report", label: "报告" },
+  { value: "report", label: "任务报告" },
 ];
 
 function taskProfileIDs(task: Task): string[] {
@@ -158,7 +158,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
           title={currentTitle}
         >
           <BrainIcon data-icon="inline-start" />
-          <span className="hidden max-w-36 truncate lg:inline">{currentLabel}</span>
+          <span className="hidden lg:inline">模型配置</span>
           {backupCount > 0 && <span className="hidden text-muted-foreground xl:inline">+{backupCount}</span>}
         </Button>
       </PopoverTrigger>
@@ -363,94 +363,109 @@ function TaskDetailInner() {
   const engineMode = paused ? "paused" : (task.engine_mode ?? "idle");
   let controlVariant: "default" | "secondary" | "outline" = "outline";
   let controlIcon = <PauseIcon data-icon="inline-start" />;
-  let controlLabel = "暂停";
+  let controlLabel = "暂停任务";
   if (terminal) {
     controlVariant = "secondary";
     controlIcon = <CheckIcon data-icon="inline-start" />;
-    controlLabel = completed ? "已完成" : "已结束";
+    controlLabel = completed ? "任务完成" : "任务终止";
   } else if (paused) {
     controlVariant = "default";
     controlIcon = <PlayIcon data-icon="inline-start" />;
-    controlLabel = "恢复";
+    controlLabel = "恢复任务";
   }
   const archiveTrigger = (
     <Button
-      size="icon-sm"
+      size="sm"
       variant="ghost"
       disabled={!canArchive || archiving}
       aria-label={canArchive ? "归档任务" : archiveDisabledReason}
     >
-      {archiving ? <Spinner /> : <ArchiveIcon />}
+      {archiving ? <Spinner data-icon="inline-start" /> : <ArchiveIcon data-icon="inline-start" />}
+      <span className="hidden lg:inline">归档任务</span>
     </Button>
   );
 
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
       {/* Top fixed area */}
-      <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur lg:px-6">
-        <div className="flex items-center gap-2">
-          <SidebarTrigger className="-ml-1" />
-          <Button asChild variant="ghost" size="icon" className="size-7">
-            <Link href="/function/tasks">
-              <ArrowLeftIcon />
-            </Link>
-          </Button>
-          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" title={task.name || task.description}>
-            {task.name || task.description}
-          </h1>
-          <code className="hidden rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline">
-            {task.id}
-          </code>
-          <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
-          <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
-          {task.run_window_status !== "pausing" && (
-            <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
-          )}
-          {canArchive ? (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>归档任务 #{task.id}？</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    任务图谱、关联记录、独占资产与流量、工作文件和 LLM
-                    历史将压缩到冷存储。归档完成后可在任务列表的“已归档”页还原。
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>取消</AlertDialogCancel>
-                  <AlertDialogAction onClick={() => void archiveTask()}>确认归档</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="inline-flex">{archiveTrigger}</span>
-              </TooltipTrigger>
-              <TooltipContent>{archiveDisabledReason}</TooltipContent>
-            </Tooltip>
-          )}
-          <Button
-            size="sm"
-            variant={controlVariant}
-            onClick={togglePause}
-            disabled={terminal || (paused && task.run_window_status === "pausing")}
-          >
-            {controlIcon}
-            {controlLabel}
-          </Button>
+      <header className="sticky top-0 z-10 flex flex-col gap-2.5 border-b bg-background/95 px-4 pt-2 pb-2.5 backdrop-blur lg:px-6">
+        <div className="flex items-start gap-2.5">
+          <SidebarTrigger className="-ml-1 mt-1.5" />
+          <PageHeader
+            className="min-w-0 flex-1"
+            index="02"
+            channel="TASKS / DETAIL"
+            title={task.name || task.description}
+            subtitle={<span className="line-clamp-2">{task.goal}</span>}
+            meta={
+              <>
+                {task.run_window_status !== "pausing" && (
+                  <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
+                )}
+                <Signal
+                  tone={terminal ? "trace" : paused ? "warn" : "ok"}
+                  label={terminal ? "terminal" : paused ? "paused" : "running"}
+                  pulse={!terminal && !paused}
+                />
+                <span className="tech text-[12px] text-muted-foreground tabular-nums">#{task.id}</span>
+              </>
+            }
+            actions={
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button asChild variant="ghost" size="sm">
+                  <Link href="/function/tasks" aria-label="返回列表">
+                    <ArrowLeftIcon data-icon="inline-start" />
+                    <span className="hidden lg:inline">返回列表</span>
+                  </Link>
+                </Button>
+                <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
+                {canArchive ? (
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>归档任务 #{task.id}？</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          任务图谱、关联记录、独占资产与流量、工作文件和 LLM
+                          历史将压缩到冷存储。归档完成后可在任务列表的“归档任务”页还原。
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>取消</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => void archiveTask()}>确认归档</AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                ) : (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="inline-flex">{archiveTrigger}</span>
+                    </TooltipTrigger>
+                    <TooltipContent>{archiveDisabledReason}</TooltipContent>
+                  </Tooltip>
+                )}
+                <Button
+                  size="sm"
+                  variant={controlVariant}
+                  onClick={togglePause}
+                  disabled={terminal || (paused && task.run_window_status === "pausing")}
+                >
+                  {controlIcon}
+                  {controlLabel}
+                </Button>
+              </div>
+            }
+          />
         </div>
-        <p className="truncate text-xs text-muted-foreground">{task.goal}</p>
         <TaskRunWindowStatus task={task} />
         {/* Tabs */}
         <div className="no-scrollbar min-w-0 overflow-x-auto">
-          <TabsList variant="default" className="min-w-max">
+          <TabsList variant="line" className="min-w-max">
             {TABS.map((t) => (
               <TabsTrigger key={t.value} value={t.value}>
                 {t.label}
                 {t.value === "intercept" && interceptPendingCount > 0 && (
-                  <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-semibold leading-none text-white">
+                  <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--signal-warn)] px-1 text-[12px] font-semibold leading-none text-white">
                     {interceptPendingCount > 99 ? "99+" : interceptPendingCount}
                   </span>
                 )}

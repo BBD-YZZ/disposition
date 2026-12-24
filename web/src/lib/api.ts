@@ -7,6 +7,7 @@ import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
 import type {
+  AccountUser,
   ActiveFindingRetest,
   Activity,
   Agent,
@@ -300,10 +301,16 @@ export const api = {
       old_password: oldPassword,
       new_password: newPassword,
     }),
-  // 当前登录身份（用户名可自定义，默认 disposition）。
-  me: () => get<{ username: string; initialized: boolean }>("/auth/me"),
-  changeUsername: (password: string, username: string) =>
-    post<{ ok: boolean; username: string }>("/auth/change-username", { password, username }),
+  // 当前登录身份。role 为 admin / member，管理员可管理其他账号。
+  me: () => get<{ username: string; role: string; initialized: boolean }>("/auth/me"),
+
+  // ---- 账号管理（仅管理员）----
+  users: () => get<{ users: AccountUser[] }>("/users").then((r) => arr(r.users)),
+  createUser: (input: { username: string; password: string; role: string }) =>
+    post<{ user: AccountUser }>("/users", input).then((r) => r.user),
+  updateUser: (id: number, input: { username?: string; password?: string; role?: string }) =>
+    patch<{ ok: boolean }>(`/users/${id}`, input),
+  deleteUser: (id: number) => del<{ ok: boolean }>(`/users/${id}`),
 
   // ---- tasks ----
   tasks: () =>
@@ -349,6 +356,14 @@ export const api = {
     }),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
+  // 会话 ↔ 任务绑定：读当前绑定任务 id（无绑定返回 null）。
+  conversationTask: (conversationId: number) =>
+    get<{ task_id: string | null }>(`/conversations/${conversationId}/task`).then((r) => r.task_id ?? null),
+  // 绑定/解绑：taskId 为 null 表示解绑；后端保证一个会话最多绑定一个任务。
+  bindConversationTask: (conversationId: number, taskId: string | null) =>
+    put<{ task_id: string | null }>(`/conversations/${conversationId}/task`, { task_id: taskId }).then(
+      (r) => r.task_id ?? null,
+    ),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),
   pinTask: (id: string, pinned: boolean) => patch<Task>(`/tasks/${id}`, { pinned }),
   createTaskCategory: (name: string) => post<TaskCategory>("/task-categories", { name }),
@@ -1129,6 +1144,8 @@ export const api = {
   }) => post<{ id: number }>("/llm/profiles", p),
   deleteLLMProfile: (id: string) => del<{ deleted: number }>(`/llm/profiles/${id}`),
   activateLLMProfile: (id: string) => post<{ ok: boolean }>("/llm/profiles/active", { id: Number(id) }),
+  // 取消激活：清空默认配置，但不删除配置本身。
+  deactivateLLMProfile: () => del<{ ok: boolean }>("/llm/profiles/active"),
   // 轮询链的实际顺序 + 各配置的熔断状态。
   llmPool: () => get<LLMPoolStatus>("/llm/pool"),
   // 清除熔断，让下一次调用立刻重试该配置；不传 id = 全部清除。

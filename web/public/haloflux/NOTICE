@@ -1,0 +1,34 @@
+dsh-haloflux（非官方发行分支）
+==============================
+
+HALOFLUX for the DeepSeek Harness Web GUI — 随当前会话实时变化的全帧光环背景。
+
+上游与作者
+----------
+原作 HALOFLUX（视觉、Canvas 引擎、环与光带构成、节拍时序、运镜）：
+    Copyright (c) 2026 Ryder191（RYDER CODE / Ms MAIKEBAIs CAT）
+    https://github.com/Ryder191/haloflux
+
+DSH 移植（把 HALOFLUX 接入 DeepSeek Harness 的 shell.overlay、会话事件流、
+设置页与 HUD）：
+    Ke-wood — https://github.com/Ke-wood/dsh-haloflux
+
+本发行分支（v0.8.0 起）：
+    Michael-ZAG — https://github.com/Michael-ZAG/dsh-haloflux
+    在 Ke-wood 的移植版本上做了 HUD 布局重做（右侧 5 面板机架 + 右下 2 面板底座）、
+    工具栏安全线与自动淡出、图层下沉、参数扩至 117 项。
+
+Required Notice（必须原样保留）
+-------------------------------
+Required Notice: Copyright (c) 2026 Ryder191 (RYDER CODE / Ms MAIKEBAIs CAT) — https://github.com/Ryder191/haloflux
+Required Notice: Noncommercial use only. Any commercial use is strictly prohibited. No commercial licenses are offered.
+
+许可
+----
+PolyForm Noncommercial License 1.0.0，全文见同目录 LICENSE。
+仅限非商业使用；再分发或二次修改必须保留本 NOTICE 与 LICENSE。
+
+关于 ACyCar1o/dsh-hud-haloflux
+------------------------------
+本项目未使用 https://github.com/ACyCar1o/dsh-hud-haloflux 的任何代码。
+那是另一套桌面壁纸方案（Node 服务 + SSE + Lively Wallpaper），与本插件无代码交集。

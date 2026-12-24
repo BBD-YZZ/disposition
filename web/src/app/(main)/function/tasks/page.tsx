@@ -45,11 +45,13 @@ import {
 import { toast } from "sonner";
 
 import { AssetInterceptRulesEditor } from "@/components/asset-intercept-rules-editor";
+import { PageHeader } from "@/components/instrument";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
 import { defaultRunWindow, TaskRunWindowFields, TaskRunWindowStatus } from "@/components/task-run-window";
 import { TaskTemplateControls } from "@/components/task-template-controls";
+import { fireIgnition } from "@/lib/ignition";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -781,15 +783,29 @@ export default function TasksPage() {
 
   return (
     <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-4">
-      <TabsList className="mx-4 lg:mx-6">
+      <PageHeader
+        index="02"
+        channel="TASKS / CONTROL"
+        title="任务中心"
+        subtitle="任务编排、状态控制与归档 · 支持分类、置顶与批量操作"
+        meta={
+          <>
+            <span className="tech text-[12px] text-muted-foreground tabular-nums">共 {tasks.length}</span>
+            {filtered.length !== tasks.length && (
+              <span className="tech text-[12px] text-muted-foreground tabular-nums">匹配 {filtered.length}</span>
+            )}
+          </>
+        }
+      />
+      <TabsList className="mt-1">
         <TabsTrigger value="current">当前任务</TabsTrigger>
-        <TabsTrigger value="archived">已归档</TabsTrigger>
+        <TabsTrigger value="archived">归档任务</TabsTrigger>
       </TabsList>
       <TabsContent value="current">
         <Card>
           <CardContent className="flex flex-col gap-4 px-0 pt-6">
             <div className="flex flex-wrap items-center gap-2 px-4 lg:px-6">
-              <div className="relative w-full sm:max-w-xs">
+              <div className="relative w-full sm:w-56 sm:max-w-56">
                 <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
                 <Input
                   placeholder="搜索描述 / 目标 / ID"
@@ -809,7 +825,7 @@ export default function TasksPage() {
                 )}
               </div>
               <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as TaskStatus | "all")}>
-                <SelectTrigger className="w-36">
+                <SelectTrigger className="w-32">
                   <SelectValue placeholder="状态" />
                 </SelectTrigger>
                 <SelectContent>
@@ -824,7 +840,7 @@ export default function TasksPage() {
                 </SelectContent>
               </Select>
               <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                <SelectTrigger className="w-40">
+                <SelectTrigger className="w-36">
                   <SelectValue placeholder="任务分类" />
                 </SelectTrigger>
                 <SelectContent>
@@ -899,19 +915,22 @@ export default function TasksPage() {
                   <BulkDeleteTasksDialog ids={[...selectedIds]} onDelete={deleteTasks} />
                 </>
               )}
-              <ConcurrencySettingsDialog />
-              <CategoryManagementSheet
-                categories={categories}
-                tasks={tasks}
-                onChanged={refreshCategoriesAndTasks}
-                onTaskMoved={applyTaskCategoryMove}
-              />
-              <CreateTaskSheet
-                tasks={tasks}
-                categories={categories}
-                onCreated={refreshCategoriesAndTasks}
-                onCategoriesChanged={refreshCategoriesAndTasks}
-              />
+              {/* 右侧动作固定在末段：与筛选行同一行，窄屏整组换行，不把「新建任务」单独甩到下一行。 */}
+              <div className="ml-auto flex shrink-0 items-center gap-2">
+                <ConcurrencySettingsDialog />
+                <CategoryManagementSheet
+                  categories={categories}
+                  tasks={tasks}
+                  onChanged={refreshCategoriesAndTasks}
+                  onTaskMoved={applyTaskCategoryMove}
+                />
+                <CreateTaskSheet
+                  tasks={tasks}
+                  categories={categories}
+                  onCreated={refreshCategoriesAndTasks}
+                  onCategoriesChanged={refreshCategoriesAndTasks}
+                />
+              </div>
             </div>
 
             {tasks.length === 0 ? (
@@ -941,9 +960,8 @@ export default function TasksPage() {
                       className="font-mono"
                       onSort={sortTasksBy}
                     />
-                    <TableHead>名称</TableHead>
-                    <TableHead>描述</TableHead>
-                    <TableHead>目标</TableHead>
+                    <TableHead className="min-w-[240px]">名称</TableHead>
+                    <TableHead className="hidden 2xl:table-cell">目标</TableHead>
                     <SortableTaskHead
                       field="status"
                       label="状态"
@@ -952,10 +970,12 @@ export default function TasksPage() {
                       onSort={sortTasksBy}
                     />
                     <TableHead className="text-center">目标进度</TableHead>
-                    <TableHead className="text-center" title="严重 / 高 / 中 / 低">
-                      漏洞 <span className="text-muted-foreground font-normal">严/高/中/低</span>
+                    <TableHead className="hidden text-center 2xl:table-cell" title="严重 / 高 / 中 / 低">
+                      漏洞 <span className="font-normal text-muted-foreground">严/高/中/低</span>
                     </TableHead>
-                    <TableHead className="text-center">运行中 Worker</TableHead>
+                    <TableHead className="text-center" title="运行中的执行体数量">
+                      执行体
+                    </TableHead>
                     <SortableTaskHead
                       field="created"
                       label="创建时间"
@@ -972,8 +992,8 @@ export default function TasksPage() {
                       align="right"
                       onSort={sortTasksBy}
                     />
-                    <TableHead className="text-right">Token</TableHead>
-                    <TableHead className="sticky right-0 z-10 w-[13rem] min-w-[13rem] bg-card text-right shadow-[-1px_0_0_0_hsl(var(--border))]">
+                    <TableHead className="hidden text-right 2xl:table-cell">Token</TableHead>
+                    <TableHead className="sticky right-0 z-10 w-[10.5rem] min-w-[10.5rem] bg-[var(--panel-inset)] text-right shadow-[-1px_0_0_0_var(--panel-line)]">
                       操作
                     </TableHead>
                   </TableRow>
@@ -1189,25 +1209,27 @@ const TaskRow = React.memo(function TaskRow({
         />
       </TableCell>
       <TableCell>
-        <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">{task.id}</code>
+        <code className="font-mono text-[12.5px] text-muted-foreground tabular-nums">{task.id}</code>
       </TableCell>
       <TableCell className="font-medium">
-        <div className="flex max-w-xs items-center gap-2">
-          <TaskNameEditor task={task} onRename={onRename} />
-          {task.active && <StarIcon className="size-4 shrink-0 fill-amber-400 text-amber-400" />}
-          {taskIsPinned(task) && <PinIcon className="text-primary size-4 shrink-0" aria-label="已置顶" />}
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <TaskNameEditor task={task} onRename={onRename} />
+            {task.active && <StarIcon className="size-3.5 shrink-0 fill-amber-400 text-[var(--signal-warn)]" />}
+            {taskIsPinned(task) && <PinIcon className="text-primary size-3.5 shrink-0" aria-label="已置顶" />}
+          </div>
+          {task.description && (
+            <Link
+              href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}
+              className="block max-w-md truncate rounded-sm text-[12.5px] text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              title={task.description}
+            >
+              {task.description}
+            </Link>
+          )}
         </div>
       </TableCell>
-      <TableCell className="text-muted-foreground max-w-40">
-        <Link
-          href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}
-          className="block truncate rounded-sm hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          title={task.description}
-        >
-          {task.description}
-        </Link>
-      </TableCell>
-      <TableCell className="text-muted-foreground max-w-40 truncate" title={task.goal}>
+      <TableCell className="text-muted-foreground hidden max-w-40 truncate 2xl:table-cell" title={task.goal}>
         {task.goal}
       </TableCell>
       <TableCell>
@@ -1221,7 +1243,7 @@ const TaskRow = React.memo(function TaskRow({
           <span className="text-muted-foreground">—</span>
         )}
       </TableCell>
-      <TableCell className="text-center text-xs tabular-nums">
+      <TableCell className="hidden text-center text-xs tabular-nums 2xl:table-cell">
         {(() => {
           const f = task.findings;
           const total = f ? f.critical + f.high + f.medium + f.low : 0;
@@ -1231,13 +1253,13 @@ const TaskRow = React.memo(function TaskRow({
           );
           return (
             <span className="font-medium whitespace-nowrap" title="严重 / 高 / 中 / 低">
-              {seg(f.critical, "text-rose-600 dark:text-rose-400")}
+              {seg(f.critical, "text-[var(--signal-bad)]")}
               <span className="text-muted-foreground">/</span>
-              {seg(f.high, "text-red-600 dark:text-red-400")}
+              {seg(f.high, "text-[var(--signal-bad)]")}
               <span className="text-muted-foreground">/</span>
-              {seg(f.medium, "text-amber-600 dark:text-amber-400")}
+              {seg(f.medium, "text-[var(--signal-warn)]")}
               <span className="text-muted-foreground">/</span>
-              {seg(f.low, "text-slate-600 dark:text-slate-400")}
+              {seg(f.low, "text-muted-foreground")}
             </span>
           );
         })()}
@@ -1264,7 +1286,7 @@ const TaskRow = React.memo(function TaskRow({
         })()}
       </TableCell>
       <TableCell
-        className="text-right text-xs whitespace-nowrap tabular-nums"
+        className="hidden text-right text-xs whitespace-nowrap tabular-nums 2xl:table-cell"
         title={
           task.tokens
             ? `输入 ${task.tokens.input_tokens} · 缓存 ${task.tokens.cache_read_tokens} · 输出 ${task.tokens.output_tokens}`
@@ -1283,7 +1305,7 @@ const TaskRow = React.memo(function TaskRow({
           "—"
         )}
       </TableCell>
-      <TableCell className="sticky right-0 z-10 w-[13rem] min-w-[13rem] bg-card text-right shadow-[-1px_0_0_0_hsl(var(--border))] group-hover:bg-muted">
+      <TableCell className="sticky right-0 z-10 w-[10.5rem] min-w-[10.5rem] bg-[var(--panel-inset)] text-right shadow-[-1px_0_0_0_var(--panel-line)] group-hover:bg-muted">
         <div className="flex items-center justify-end gap-0.5 [&>*]:shrink-0">
           <Button size="icon" variant="ghost" asChild aria-label="查看任务详情" title="查看任务详情">
             <Link href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}>
@@ -1948,7 +1970,7 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                         {[...new Set(archive.warnings ?? [])].map((warning) => (
                           <p
                             key={warning}
-                            className="text-amber-700 text-xs [overflow-wrap:anywhere] dark:text-amber-400"
+                            className="text-[var(--signal-warn)] text-xs [overflow-wrap:anywhere]"
                           >
                             {warning}
                           </p>
@@ -2175,8 +2197,13 @@ function DeleteTaskDialog({
   return (
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogTrigger asChild>
-        <Button size="icon" variant="outline" aria-label="删除任务">
-          <Trash2Icon className="text-destructive" />
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label="删除任务"
+          className="text-muted-foreground/70 hover:bg-destructive/10 hover:text-destructive"
+        >
+          <Trash2Icon />
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
@@ -3148,6 +3175,17 @@ function CreateTaskSheet({
     };
   }, [open]);
 
+  // 顶栏的「创建任务」入口跳转到 /function/tasks?new=1，这里消费一次该参数并把它从
+  // 地址栏抹掉，避免刷新或再次进入本页时又弹一次。
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("new") !== "1") return;
+    setOpen(true);
+    params.delete("new");
+    const rest = params.toString();
+    window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : ""));
+  }, []);
+
   // pickFiles uploads the chosen files into this draft's staging dir and appends their
   // absolute paths to the description; the task's agents open them by path via Read/Bash.
   async function pickFiles(files: FileList | null) {
@@ -3228,6 +3266,7 @@ function CreateTaskSheet({
           .filter((r) => r.pattern !== ""),
       });
       toast.success(created.run_window_status === "scheduled" ? "定时任务已创建，等待自动启动" : "任务已创建");
+      fireIgnition({ subtitle: "TARGET ACQUIRED · 作战任务已入库" });
       setName("");
       setCategoryID(undefined);
       setDescription("");

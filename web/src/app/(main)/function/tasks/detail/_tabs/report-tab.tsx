@@ -4,11 +4,15 @@ import * as React from "react";
 
 import Link from "next/link";
 
+import { FileTextIcon } from "lucide-react";
+
 import { CopyButton } from "@/components/copy-button";
 import { Markdown } from "@/components/markdown";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { api } from "@/lib/api";
 import { formatRecordedFindingReport, prepareDeveloperDeliveryReport } from "@/lib/delivery-report";
 import type { Finding, Task } from "@/lib/types";
@@ -197,15 +201,27 @@ export function ReportTab({ task }: { task: Task }) {
   const deliverable = state.status === "ready" && state.deliverable;
   return (
     <Card>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-start gap-2">
-        <CopyButton
-          text={state.status === "ready" ? state.markdown : undefined}
-          label={deliverable ? "复制交付报告" : "复制报告草稿"}
-          successMessage={deliverable ? "已复制任务交付报告" : "已复制任务报告草稿"}
-        />
-        <Button type="button" size="sm" variant="outline" disabled={state.status === "loading"} onClick={refresh}>
-          刷新报告
-        </Button>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b">
+        <div className="min-w-0">
+          <span className="tech text-[10px] tracking-[0.24em] text-muted-foreground">DELIVERY REPORT</span>
+          <div className="mt-1 flex items-center gap-2">
+            <CardTitle className="text-base">任务报告</CardTitle>
+            <Badge variant={deliverable ? "default" : "outline"}>{deliverable ? "可交付" : "草稿"}</Badge>
+            {state.status === "ready" ? (
+              <span className="text-xs text-muted-foreground">纳入 {state.documents.length} 项发现</span>
+            ) : null}
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <CopyButton
+            text={state.status === "ready" ? state.markdown : undefined}
+            label={deliverable ? "复制交付报告" : "复制报告草稿"}
+            successMessage={deliverable ? "已复制任务交付报告" : "已复制任务报告草稿"}
+          />
+          <Button type="button" size="sm" variant="outline" disabled={state.status === "loading"} onClick={refresh}>
+            刷新报告
+          </Button>
+        </div>
       </CardHeader>
       <CardContent className="mx-auto w-full max-w-5xl pb-4 [&_hr]:my-6 [&_p]:my-2">
         {state.status === "loading" && (
@@ -226,6 +242,17 @@ export function ReportTab({ task }: { task: Task }) {
               </p>
             ) : null}
             <Markdown text={state.intro} variant="report" />
+            {state.documents.length === 0 ? (
+              <Empty className="mt-4 border">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <FileTextIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>暂无可纳入报告的发现</EmptyTitle>
+                  <EmptyDescription>漏洞复测通过后会在这里汇总为交付报告，可先到「漏洞发现」或「任务播报」查看进度。</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : null}
             {state.documents.map((document) => (
               <section
                 key={document.findingId}

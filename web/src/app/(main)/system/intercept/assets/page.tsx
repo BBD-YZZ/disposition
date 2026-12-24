@@ -5,19 +5,18 @@ import * as React from "react";
 import { BanIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
+import { Deck, DeckCell, DeckGrid, PageHeader, Signal } from "@/components/instrument";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import type { AssetInterceptKind, AssetInterceptRule } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 // ---- kind 元信息 ----
 
@@ -37,31 +36,23 @@ const KIND_LABEL: Record<AssetInterceptKind, string> = Object.fromEntries(
 
 const KIND_GROUPS = ["全等匹配", "模糊匹配", "网段"];
 
-function KindBadge({ kind }: { kind: AssetInterceptKind }) {
-  const fuzzy = kind.startsWith("fuzzy_");
-  const cidr = kind === "cidr";
+function KindSignal({ kind }: { kind: AssetInterceptKind }) {
+  const color =
+    kind === "cidr" ? "var(--primary)" : kind.startsWith("fuzzy_") ? "var(--signal-warn)" : "var(--signal-ok)";
   return (
-    <Badge
-      variant="outline"
-      className={
-        cidr
-          ? "border-sky-400 text-sky-600"
-          : fuzzy
-            ? "border-amber-400 text-amber-600"
-            : "border-emerald-400 text-emerald-600"
-      }
-    >
-      {KIND_LABEL[kind]}
-    </Badge>
+    <span className="inline-flex items-center gap-1.5">
+      <span className="size-1.5 shrink-0" style={{ background: color }} />
+      <span className="tech whitespace-nowrap text-[12px] text-foreground/80">{KIND_LABEL[kind]}</span>
+    </span>
   );
 }
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{label}</Label>
+      <Label className="text-xs font-medium text-muted-foreground">{label}</Label>
       {children}
-      {hint && <p className="text-[11px] text-muted-foreground">{hint}</p>}
+      {hint && <p className="text-[12.5px] text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -173,101 +164,127 @@ export default function AssetInterceptPage() {
   }
 
   const placeholder = KIND_OPTIONS.find((o) => o.value === form.kind)?.placeholder ?? "";
+  const enabledCount = rules.filter((r) => r.enabled).length;
+  const builtinCount = rules.filter((r) => r.builtin).length;
+  const exactCount = rules.filter((r) => r.kind.startsWith("exact_")).length;
+  const fuzzyCount = rules.filter((r) => r.kind.startsWith("fuzzy_")).length;
+  const cidrCount = rules.filter((r) => r.kind === "cidr").length;
+  const latestRaw = rules.reduce((acc, r) => (r.updated_at > acc ? r.updated_at : acc), "");
+  const latestText = latestRaw
+    ? new Date(latestRaw).toLocaleString("zh-CN", {
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "—";
 
   return (
     <div className="flex flex-1 flex-col gap-5 p-6">
-      {/* header */}
-      <div className="flex items-center gap-2.5">
-        <BanIcon className="h-5 w-5 shrink-0" />
-        <div>
-          <h1 className="text-lg font-semibold leading-tight">资产拦截</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            全局资产黑名单：命中的域名 / IP / URL / 网段将被拦截，不对其执行任何操作
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        index="15"
+        channel="INTERCEPT / ASSETS"
+        title="资产拦截"
+        subtitle="全局资产黑名单：命中的域名 / IP / URL / 网段将被拦截，不对其执行任何操作"
+        meta={
+          <>
+            <Signal tone={enabledCount ? "ok" : "warn"} label={`${enabledCount} 条生效`} pulse={false} />
+            <span className="tech text-[12px] text-muted-foreground">{rules.length} 条规则</span>
+          </>
+        }
+        actions={
+          <Button onClick={openNew} size="sm" className="shrink-0">
+            <PlusIcon className="size-4" />
+            新建规则
+          </Button>
+        }
+      />
 
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          支持全等与模糊匹配的域名 / IP / URL，以及 CIDR 网段；默认内置模糊拦截政府（.gov / .gov.cn）与教育（.edu /
-          .edu.cn）网站
-        </p>
-        <Button onClick={openNew} size="sm" className="shrink-0">
-          <PlusIcon className="h-4 w-4" />
-          新建规则
-        </Button>
-      </div>
+      <DeckGrid cols={3}>
+        <DeckCell label="总数" value={rules.length} unit="条" hint="全局黑名单规则" tone="primary" />
+        <DeckCell
+          label="类型分布"
+          value={`${exactCount}/${fuzzyCount}/${cidrCount}`}
+          hint="全等 / 模糊 / CIDR 网段"
+          tone="trace"
+        />
+        <DeckCell
+          label="最近更新"
+          value={<span className="text-[13px]">{latestText}</span>}
+          hint={`内置 ${builtinCount} 条 · 自定义 ${rules.length - builtinCount} 条`}
+          tone="ok"
+        />
+      </DeckGrid>
 
-      <Card>
-        <CardContent className="p-0">
-          {loading ? (
-            <p className="p-6 text-sm text-muted-foreground">加载中…</p>
-          ) : rules.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-              <BanIcon className="h-8 w-8 text-muted-foreground/40" />
-              <p className="text-sm text-muted-foreground">暂无资产拦截规则</p>
-              <Button size="sm" variant="outline" onClick={openNew}>
-                <PlusIcon className="h-4 w-4" />
-                新建第一条规则
-              </Button>
+      <p className="text-[12.5px] text-muted-foreground">
+        支持全等与模糊匹配的域名 / IP / URL，以及 CIDR 网段；默认内置模糊拦截政府（.gov / .gov.cn）与教育（.edu /
+        .edu.cn）网站
+      </p>
+
+      <Deck index="02" title="黑名单" hint={`${rules.length} 条`}>
+        {loading ? (
+          <p className="tech border border-border/65 py-10 text-center text-[12.5px] text-muted-foreground">加载中…</p>
+        ) : rules.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-3 border border-border/65 py-14 text-center">
+            <BanIcon className="size-6 text-muted-foreground/40" />
+            <p className="tech text-[12.5px] text-muted-foreground">（暂无资产拦截规则）</p>
+            <Button size="sm" variant="outline" onClick={openNew}>
+              <PlusIcon className="size-4" />
+              新建第一条规则
+            </Button>
+          </div>
+        ) : (
+          <div className="divide-y divide-border/50 border border-border/65">
+            <div className="hidden items-center gap-3 border-border/60 border-b px-3 py-2 md:flex">
+              <span className="mono-label w-40 text-[12px]">类型</span>
+              <span className="mono-label min-w-0 flex-1 text-[12px]">模式</span>
+              <span className="mono-label min-w-0 flex-1 text-[12px]">备注</span>
+              <span className="mono-label w-32 text-[12px]">状态</span>
+              <span className="mono-label w-16 text-right text-[12px]">操作</span>
             </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-[130px]">类型</TableHead>
-                  <TableHead>匹配内容</TableHead>
-                  <TableHead>备注</TableHead>
-                  <TableHead className="w-[64px] text-center">启用</TableHead>
-                  <TableHead className="w-[80px]" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rules.map((rule) => (
-                  <TableRow key={rule.id} className={!rule.enabled ? "opacity-40" : ""}>
-                    <TableCell>
-                      <KindBadge kind={rule.kind} />
-                    </TableCell>
-                    <TableCell className="max-w-[280px]">
-                      <code className="block truncate rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
-                        {rule.pattern}
-                      </code>
-                    </TableCell>
-                    <TableCell className="text-sm text-muted-foreground">
-                      <div className="flex items-center gap-1.5">
-                        {rule.builtin && (
-                          <Badge variant="secondary" className="shrink-0 px-1 py-0 text-[10px]">
-                            内置
-                          </Badge>
-                        )}
-                        <span className="truncate">{rule.note}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Switch checked={rule.enabled} onCheckedChange={() => handleToggle(rule)} />
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-0.5">
-                        <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openEdit(rule)}>
-                          <PencilIcon className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-7 w-7 text-destructive hover:text-destructive"
-                          onClick={() => handleDelete(rule)}
-                        >
-                          <Trash2Icon className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+            {rules.map((rule) => (
+              <div
+                key={rule.id}
+                className={cn(
+                  "flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 transition-colors hover:bg-foreground/[0.03]",
+                  !rule.enabled && "opacity-55",
+                )}
+              >
+                <span className="w-40">
+                  <KindSignal kind={rule.kind} />
+                </span>
+                <code className="min-w-0 flex-1 truncate font-mono text-[13px]">{rule.pattern}</code>
+                <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">
+                  {rule.builtin && <span className="mono-label mr-1.5 text-[12px]">内置</span>}
+                  {rule.note}
+                </span>
+                <span className="flex w-32 items-center gap-2">
+                  <Switch checked={rule.enabled} onCheckedChange={() => handleToggle(rule)} aria-label="启用" />
+                  <Signal tone={rule.enabled ? "ok" : "warn"} label={rule.enabled ? "生效" : "关闭"} pulse={false} />
+                </span>
+                <span className="ml-auto flex w-16 items-center justify-end gap-0.5">
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7 text-muted-foreground/70 hover:text-foreground"
+                    onClick={() => openEdit(rule)}
+                  >
+                    <PencilIcon className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7 text-muted-foreground/70 hover:text-destructive"
+                    onClick={() => handleDelete(rule)}
+                  >
+                    <Trash2Icon className="h-3.5 w-3.5" />
+                  </Button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Deck>
 
       {/* editor sheet */}
       <Sheet open={open} onOpenChange={setOpen}>
@@ -286,7 +303,7 @@ export default function AssetInterceptPage() {
                 <SelectContent>
                   {KIND_GROUPS.map((g) => (
                     <React.Fragment key={g}>
-                      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      <div className="px-2 py-1 text-[12px] font-semibold text-muted-foreground">
                         {g}
                       </div>
                       {KIND_OPTIONS.filter((o) => o.group === g).map((o) => (

@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import * as React from "react";
 
@@ -45,50 +45,50 @@ const KIND_META: Record<string, KindMeta> = {
   begin: {
     label: "起点",
     icon: FlagIcon,
-    dot: "bg-slate-500",
-    chip: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
+    dot: "bg-muted-foreground",
+    chip: "bg-muted-foreground text-muted-foreground",
   },
   task: {
     label: "根任务",
     icon: FlagIcon,
-    dot: "bg-slate-500",
-    chip: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
+    dot: "bg-muted-foreground",
+    chip: "bg-muted-foreground text-muted-foreground",
   },
   goal: {
     label: "目标",
     icon: TargetIcon,
-    dot: "bg-emerald-500",
-    chip: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+    dot: "bg-[var(--signal-ok)]",
+    chip: "bg-[var(--signal-ok)]/15 text-[var(--signal-ok)]",
   },
   intent: {
     label: "意图",
     icon: CompassIcon,
-    dot: "bg-blue-500",
-    chip: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+    dot: "bg-[var(--signal-trace)]",
+    chip: "bg-[var(--signal-trace)]/15 text-[var(--signal-trace)]",
   },
   fact: {
     label: "事实",
     icon: FlaskConicalIcon,
-    dot: "bg-amber-500",
-    chip: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+    dot: "bg-[var(--signal-warn)]",
+    chip: "bg-[var(--signal-warn)]/15 text-[var(--signal-warn)]",
   },
   finding: {
     label: "漏洞",
     icon: BugIcon,
-    dot: "bg-rose-500",
-    chip: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
+    dot: "bg-[var(--signal-bad)]",
+    chip: "bg-[var(--signal-bad)]/15 text-[var(--signal-bad)]",
   },
   hint: {
     label: "提示",
     icon: LightbulbIcon,
-    dot: "bg-violet-500",
-    chip: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
+    dot: "bg-[var(--signal-trace)]",
+    chip: "bg-[var(--signal-trace)]/15 text-[var(--signal-trace)]",
   },
   digest: {
     label: "压缩",
     icon: LayersIcon,
-    dot: "bg-teal-500",
-    chip: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
+    dot: "bg-[var(--signal-trace)]",
+    chip: "bg-[var(--signal-trace)]/15 text-[var(--signal-trace)] dark:text-[var(--signal-trace)]",
   },
 };
 
@@ -230,7 +230,7 @@ function AssetList({ assets, dense = false }: { assets: FindingAsset[]; dense?: 
               )}
               title={`${typeLabel} · ${a.label}`}
             >
-              <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">{typeLabel}</span>
+              <span className="shrink-0 rounded bg-muted px-1 text-[12px] text-muted-foreground">{typeLabel}</span>
               <code className="truncate font-mono text-xs">{a.label}</code>
             </li>
           );
@@ -264,7 +264,7 @@ function RelatedNodeCard({ node, assets }: { node: TaskNode; assets: FindingAsse
       </div>
       <p className="line-clamp-4 text-xs break-words">{summary || "（无摘要）"}</p>
       <AssetList assets={assets} dense />
-      <pre className="max-h-40 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">
+      <pre className="max-h-40 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[12.5px] whitespace-pre-wrap">
         {prettyPayload(node.payload)}
       </pre>
     </div>
@@ -350,7 +350,7 @@ function BroadcastRow({
       {/* 时间列 */}
       <div className="py-3 text-right text-xs text-muted-foreground tabular-nums">
         <div>{Number.isNaN(ts) ? "--:--:--" : clockFmt.format(ts)}</div>
-        <div className="text-[11px] opacity-70">{relTime(ts, now)}</div>
+        <div className="text-[12.5px] opacity-70">{relTime(ts, now)}</div>
       </div>
 
       {/* 时间轴:竖线 + 类型圆点 */}
@@ -385,7 +385,7 @@ function BroadcastRow({
                 <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">P{node.priority}</span>
               )}
               {fresh && (
-                <span className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
+                <span className="rounded bg-primary px-1.5 py-0.5 text-[12px] font-semibold text-primary-foreground">
                   新
                 </span>
               )}
@@ -419,7 +419,7 @@ function BroadcastRow({
               </div>
             )}
             <div>
-              <div className="mb-1.5 text-xs font-medium text-muted-foreground">payload</div>
+              <div className="mb-1.5 text-xs font-medium text-muted-foreground">载荷</div>
               <pre className="max-h-64 overflow-auto rounded-md border bg-background p-3 font-mono text-xs whitespace-pre-wrap">
                 {prettyPayload(node.payload)}
               </pre>

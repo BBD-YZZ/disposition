@@ -14,8 +14,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { Deck, DeckCell, DeckGrid, PageHeader, Signal, Toolbar } from "@/components/instrument";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -58,6 +58,12 @@ function fmtTime(ms: number): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+// 表格里的「类型」列：目录标「目录」，文件取扩展名，无扩展名标「文件」。
+function fileKind(e: WorkspaceEntry): string {
+  if (e.dir) return "目录";
+  const ext = e.name.includes(".") ? e.name.split(".").pop() : "";
+  return ext ? ext.toUpperCase() : "文件";
 }
 
 type EditState = {
@@ -105,6 +111,11 @@ export default function WorkspacePage() {
     }
     return acc;
   }, [path]);
+
+  const fileCount = entries.filter((e) => !e.dir).length;
+  const dirCount = entries.length - fileCount;
+  const totalSize = entries.reduce((acc, e) => acc + (e.dir ? 0 : e.size), 0);
+  const latestMtime = entries.reduce((acc, e) => (e.mtime > acc ? e.mtime : acc), 0);
 
   const openFile = (e: WorkspaceEntry) => {
     api
@@ -170,53 +181,79 @@ export default function WorkspacePage() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* 头部：面包屑 + 操作 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-1 text-sm">
-          <HardDriveIcon className="text-muted-foreground mr-1 size-4 shrink-0" />
-          {crumbs.map((c, i) => (
-            <React.Fragment key={c.path}>
-              {i > 0 && <span className="text-muted-foreground">/</span>}
-              <button
-                type="button"
-                onClick={() => load(c.path)}
-                className={cn(
-                  "max-w-[160px] truncate rounded px-1.5 py-0.5 hover:bg-accent",
-                  i === crumbs.length - 1 ? "text-foreground font-medium" : "text-muted-foreground",
-                )}
-              >
-                {c.name}
-              </button>
-            </React.Fragment>
-          ))}
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setMkdirOpen(true)}>
-            <FolderPlusIcon /> 新建文件夹
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => uploadRef.current?.click()}>
-            <UploadIcon /> 上传
-          </Button>
-          <Button variant="ghost" size="icon" className="size-8" onClick={() => load(path)} title="刷新">
-            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
-          </Button>
-          <input
-            ref={uploadRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => doUpload(e.target.files)}
-          />
-        </div>
-      </div>
+    <div className="flex flex-1 flex-col gap-5">
+      <PageHeader
+        index="07"
+        channel="WORKSPACE / FILES"
+        title="工作空间"
+        subtitle="任务与 Agent 共享的文件区"
+        meta={
+          <>
+            <Signal tone="ok" label="已挂载" pulse={false} />
+            <span className="tech text-[12px] text-muted-foreground tabular-nums">共 {entries.length} 项</span>
+          </>
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => setMkdirOpen(true)}>
+              <FolderPlusIcon /> 新建文件夹
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => uploadRef.current?.click()}>
+              <UploadIcon /> 上传文件
+            </Button>
+            <Button variant="ghost" size="icon" className="size-8" onClick={() => load(path)} title="刷新">
+              <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
+            </Button>
+            <input
+              ref={uploadRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => doUpload(e.target.files)}
+            />
+          </div>
+        }
+      />
 
-      <Card>
-        <CardContent className="p-0">
+      <DeckGrid cols={3}>
+        <DeckCell label="文件" value={fileCount} unit="个" hint={`目录 ${dirCount} 个`} tone="primary" />
+        <DeckCell label="占用空间" value={fmtSize(totalSize)} hint="当前目录占用" tone="trace" />
+        <DeckCell
+          label="最近修改"
+          value={latestMtime ? fmtTime(latestMtime) : "—"}
+          hint={path ? `/${path}` : "根目录"}
+          tone="ok"
+        />
+      </DeckGrid>
+
+      <Deck index="02" title="当前目录" hint={path ? `/${path}` : "/"}>
+        <Toolbar className="py-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            <HardDriveIcon className="mr-1 size-3.5 shrink-0 text-muted-foreground" />
+            {crumbs.map((c, i) => (
+              <React.Fragment key={c.path}>
+                {i > 0 && <span className="tech text-[12px] text-muted-foreground/60">/</span>}
+                <button
+                  type="button"
+                  onClick={() => load(c.path)}
+                  className={cn(
+                    "max-w-[160px] truncate px-1 py-0.5 text-[13px] transition-colors hover:text-foreground",
+                    i === crumbs.length - 1 ? "font-medium text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {c.name}
+                </button>
+              </React.Fragment>
+            ))}
+          </div>
+        </Toolbar>
+
+        <div className="border border-border/65">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>名称</TableHead>
+                <TableHead className="w-20">类型</TableHead>
                 <TableHead className="w-28 text-right">大小</TableHead>
                 <TableHead className="w-40">修改时间</TableHead>
                 <TableHead className="w-24 text-right">操作</TableHead>
@@ -225,8 +262,8 @@ export default function WorkspacePage() {
             <TableBody>
               {entries.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={4} className="text-muted-foreground py-10 text-center text-sm">
-                    {loading ? "加载中…" : "空目录"}
+                  <TableCell colSpan={5} className="py-10 text-center">
+                    <span className="tech text-[12.5px] text-muted-foreground">{loading ? "加载中…" : "空目录"}</span>
                   </TableCell>
                 </TableRow>
               )}
@@ -236,20 +273,21 @@ export default function WorkspacePage() {
                     <button
                       type="button"
                       onClick={() => (e.dir ? load(e.path) : openFile(e))}
-                      className="flex items-center gap-2 text-left hover:underline"
+                      className="flex items-center gap-2 text-left transition-colors hover:text-primary"
                     >
                       {e.dir ? (
-                        <FolderIcon className="size-4 shrink-0 text-blue-500" />
+                        <FolderIcon className="size-4 shrink-0 text-primary" />
                       ) : (
-                        <FileIcon className="text-muted-foreground size-4 shrink-0" />
+                        <FileIcon className="size-4 shrink-0 text-muted-foreground" />
                       )}
-                      <span className="truncate font-mono text-sm">{e.name}</span>
+                      <span className="truncate font-mono text-[13.5px]">{e.name}</span>
                     </button>
                   </TableCell>
-                  <TableCell className="text-muted-foreground text-right font-mono text-xs">
-                    {e.dir ? "—" : fmtSize(e.size)}
+                  <TableCell className="tech text-[12px] text-muted-foreground">{fileKind(e)}</TableCell>
+                  <TableCell className="text-right">
+                    <span className="readout text-[13px] text-muted-foreground">{e.dir ? "—" : fmtSize(e.size)}</span>
                   </TableCell>
-                  <TableCell className="text-muted-foreground text-xs">{fmtTime(e.mtime)}</TableCell>
+                  <TableCell className="tech text-[12.5px] text-muted-foreground">{fmtTime(e.mtime)}</TableCell>
                   <TableCell>
                     <div className="flex items-center justify-end gap-1">
                       {!e.dir && (
@@ -278,8 +316,8 @@ export default function WorkspacePage() {
               ))}
             </TableBody>
           </Table>
-        </CardContent>
-      </Card>
+        </div>
+      </Deck>
 
       {/* 文件查看 / 编辑 */}
       <Sheet open={edit !== null} onOpenChange={(o) => !o && setEdit(null)}>
@@ -340,7 +378,7 @@ export default function WorkspacePage() {
       <Dialog open={mkdirOpen} onOpenChange={setMkdirOpen}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>新建文件夹</DialogTitle>
+            <DialogTitle>新建目录</DialogTitle>
           </DialogHeader>
           <Input
             autoFocus

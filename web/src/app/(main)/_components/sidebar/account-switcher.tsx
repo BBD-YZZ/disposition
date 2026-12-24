@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { KeyRound, LogOut, UserRoundPen } from "lucide-react";
+import { KeyRound, LogOut } from "lucide-react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
@@ -16,9 +16,8 @@ import { auth } from "@/lib/auth";
 import { getInitials } from "@/lib/utils";
 
 import { ChangePasswordDialog } from "./change-password-dialog";
-import { ChangeUsernameDialog } from "./change-username-dialog";
 
-// 单管理员系统：这里只展示当前账号，并提供改名/改密/退出三个动作。
+// 账号菜单：展示当前账号，提供改密/退出。账号的增删改统一到「用户管理」页面。
 export function AccountSwitcher({
   users,
 }: {
@@ -31,7 +30,6 @@ export function AccountSwitcher({
   }>;
 }) {
   const [pwOpen, setPwOpen] = useState(false);
-  const [nameOpen, setNameOpen] = useState(false);
   const activeUser = users[0];
 
   function handleLogout() {
@@ -60,14 +58,12 @@ export function AccountSwitcher({
             </Avatar>
             <div className="grid min-w-0 flex-1 text-left text-sm leading-tight">
               <span className="truncate font-semibold">{activeUser.name}</span>
-              <span className="mono-label truncate text-muted-foreground">{activeUser.role}</span>
+              <span className="mono-label truncate text-muted-foreground">
+                {activeUser.role === "admin" ? "管理员" : activeUser.role === "member" ? "普通成员" : activeUser.role}
+              </span>
             </div>
           </div>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => setNameOpen(true)}>
-            <UserRoundPen />
-            修改用户名
-          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setPwOpen(true)}>
             <KeyRound />
             修改密码
@@ -78,7 +74,6 @@ export function AccountSwitcher({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <ChangeUsernameDialog open={nameOpen} onOpenChange={setNameOpen} currentUsername={activeUser.name} />
       <ChangePasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
     </>
   );

@@ -5,6 +5,7 @@ import * as React from "react";
 import {
   ArrowUpIcon,
   BrainIcon,
+  CalendarClockIcon,
   ChevronDownIcon,
   CircleCheckIcon,
   CircleSlashIcon,
@@ -12,6 +13,7 @@ import {
   ClockIcon,
   HistoryIcon,
   Loader2Icon,
+  MessageSquareIcon,
   PaperclipIcon,
   PauseIcon,
   PlusIcon,
@@ -107,13 +109,13 @@ const SSE_CONNECTION_STATUS: Record<SSEConnectionStatus, { label: string; title:
   connecting: {
     label: "连接中",
     title: "正在建立实时连接（历史仍可见）",
-    className: "text-amber-500",
+    className: "text-[var(--signal-warn)]",
   },
-  connected: { label: "实时", title: "实时连接正常", className: "text-emerald-500" },
+  connected: { label: "实时", title: "实时连接正常", className: "text-[var(--signal-ok)]" },
   reconnecting: {
     label: "重连中",
     title: "实时连接中断，正在自动重连（历史仍可见）",
-    className: "text-amber-500",
+    className: "text-[var(--signal-warn)]",
   },
   closed: {
     label: "已断开",
@@ -189,19 +191,19 @@ function mergeBySeq(current: Activity[], incoming: Activity[]): Activity[] {
 function statusIcon(status: SessionStatus) {
   switch (status) {
     case "running": // 执行中
-      return <Loader2Icon className="size-3.5 animate-spin text-blue-500" />;
+      return <Loader2Icon className="size-3.5 animate-spin text-[var(--signal-trace)]" />;
     case "paused":
-      return <PauseIcon className="size-3.5 text-amber-500" />;
+      return <PauseIcon className="size-3.5 text-[var(--signal-warn)]" />;
     case "pending": // 待领取(open intent)
       return <ClockIcon className="size-3.5 text-muted-foreground" />;
     case "done": // 完成
-      return <CircleCheckIcon className="size-3.5 text-emerald-500" />;
+      return <CircleCheckIcon className="size-3.5 text-[var(--signal-ok)]" />;
     case "stopped": // 取消/停止(被 planner 终止)
-      return <CircleSlashIcon className="size-3.5 text-amber-500" />;
+      return <CircleSlashIcon className="size-3.5 text-[var(--signal-warn)]" />;
     case "blocked": // 出错
-      return <CircleXIcon className="size-3.5 text-red-500" />;
+      return <CircleXIcon className="size-3.5 text-[var(--signal-bad)]" />;
     case "exhausted": // 步数耗尽(撞 max_turns)
-      return <ZapOffIcon className="size-3.5 text-violet-500" />;
+      return <ZapOffIcon className="size-3.5 text-[var(--signal-trace)]" />;
     case "deleted": // 用户假删除
       return <CircleSlashIcon className="size-3.5 text-muted-foreground" />;
   }
@@ -255,10 +257,10 @@ function fmtDuration(ms: number): string {
 }
 
 const roleMeta = {
-  mainagent: { label: "主 Agent", icon: UserIcon },
-  planner: { label: "规划 Planner", icon: BrainIcon },
-  worker: { label: "Workers", icon: RadioIcon },
-  system: { label: "系统审计", icon: HistoryIcon },
+  mainagent: { label: "总指挥官", icon: UserIcon },
+  planner: { label: "作战参谋", icon: BrainIcon },
+  worker: { label: "特战分队", icon: RadioIcon },
+  system: { label: "审计哨兵", icon: HistoryIcon },
 } as const;
 
 // The main-agent session is the interactive entry point of this tab and has no
@@ -270,7 +272,7 @@ const roleMeta = {
 // segment is a switchable UI session; only the current (highest) one is writable.
 const mainSessionId = (seg: number) => `s-main-${seg}`;
 const mainSessionKey = (seg: number) => `main:${seg}`;
-const mainSessionTitle = (seg: number) => `主 Agent · 会话 #${seg + 1}`;
+const mainSessionTitle = (seg: number) => `总指挥官 · 会话 #${seg + 1}`;
 const MAIN_ID = mainSessionId(0);
 const MAIN_SESSION: Session = {
   id: MAIN_ID,
@@ -290,7 +292,7 @@ const PLANNER_ID = "s-planner";
 const PLANNER_SESSION: Session = {
   id: PLANNER_ID,
   role: "planner",
-  title: "规划 Planner · 态势研判",
+  title: "作战参谋 · 态势研判",
   status: "running",
   live: true,
   last_activity: "",
@@ -303,7 +305,7 @@ const SYSTEM_ID = "s-system";
 const SYSTEM_SESSION: Session = {
   id: SYSTEM_ID,
   role: "system",
-  title: "系统事件 · LLM 故障转移",
+  title: "审计哨兵 · 模型转移",
   status: "done",
   live: false,
   last_activity: "",
@@ -383,7 +385,7 @@ function SessionItem({
   ) : s.role === "worker" ? (
     statusIcon(s.status)
   ) : s.live ? (
-    <Loader2Icon className="size-3.5 animate-spin text-blue-500" />
+    <Loader2Icon className="size-3.5 animate-spin text-[var(--signal-trace)]" />
   ) : null;
 
   const cancellable =
@@ -406,7 +408,7 @@ function SessionItem({
       >
         {icon ?? <span className="size-3.5 shrink-0" />}
         {s.intent_id && (
-          <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+          <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[12px] tabular-nums text-muted-foreground">
             #{s.intent_id}
           </span>
         )}
@@ -425,15 +427,15 @@ function SessionItem({
             已删除
           </Badge>
         )}
-        {hasPending && <ShieldAlertIcon className="size-3.5 shrink-0 text-amber-500" />}
+        {hasPending && <ShieldAlertIcon className="size-3.5 shrink-0 text-[var(--signal-warn)]" />}
         {!active && unread ? (
-          <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-blue-500/15 px-1 text-[10px] font-medium tabular-nums text-blue-600 dark:text-blue-400">
+          <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-[var(--signal-trace)]/15 px-1 text-[12px] font-medium tabular-nums text-[var(--signal-trace)]">
             {unread > 99 ? "99+" : unread}
           </span>
         ) : null}
         {s.live && (
-          <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
-            <span className="size-1 animate-pulse rounded-full bg-blue-500" />
+          <span className="inline-flex items-center gap-1 rounded bg-[var(--signal-trace)]/15 px-1.5 py-0.5 text-[12px] font-medium text-[var(--signal-trace)]">
+            <span className="size-1 animate-pulse rounded-full bg-[var(--signal-trace)]" />
             实时
           </span>
         )}
@@ -517,7 +519,7 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
         id,
         role: "worker",
         intent_id: id,
-        title: `Worker #${id}`,
+        title: `特战队员 #${id}`,
         status: "done",
         live: false,
         last_activity: source.items[0]?.ts ?? "",
@@ -626,25 +628,25 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
         const res = await api.controlIntent(taskId, session.intent_id, action, reason, mode);
         if (action === "pause") {
           patchIntentState(session.intent_id, "paused");
-          toast.success(`Worker #${session.intent_id} 已暂停`);
+          toast.success(`特战队员 #${session.intent_id} 已暂停`);
         } else if (action === "resume") {
           patchIntentState(session.intent_id, "open");
-          toast.success(`Worker #${session.intent_id} 已恢复，等待重新领取`);
+          toast.success(`特战队员 #${session.intent_id} 已恢复，等待重新领取`);
         } else if (mode === "hard") {
           // 真删除:意图及独占下游已物理移除,从列表剔除该行。
           patchIntentState(session.intent_id);
           const d = res.deleted;
           const extra = d ? `（含 ${d.intents} 意图 / ${d.facts} 事实 / ${d.findings} 漏洞）` : "";
-          toast.success(`Worker #${session.intent_id} 及其独占下游已彻底删除${extra}`);
+          toast.success(`特战队员 #${session.intent_id} 及其独占下游已彻底删除${extra}`);
           setCancelReason("");
         } else {
           // 假删除:意图置 deleted、记录删除原因,保留节点与产出。
           patchIntentState(session.intent_id, "deleted");
-          toast.success(`Worker #${session.intent_id} 已删除（原因已记录，规划者将据此重新规划）`);
+          toast.success(`特战队员 #${session.intent_id} 已删除（原因已记录，作战参谋将据此重新规划）`);
           setCancelReason("");
         }
       } catch (error) {
-        toast.error(`Worker 操作失败：${(error as Error).message}`);
+        toast.error(`特战队员操作失败：${(error as Error).message}`);
       } finally {
         setControllingIntent(null);
         setCancelIntent(null);
@@ -1577,7 +1579,7 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
         patchIntentState(intentId, result.state);
         setWorkerMessage("");
         setWorkerMessageRequestId("");
-        toast.success(`消息已发送给 Worker #${intentId}，已立即继续执行`);
+        toast.success(`消息已发送给特战队员 #${intentId}，已立即继续执行`);
       })
       .catch((error) => {
         toast.error(`发送失败：${(error as Error).message || "请稍后重试"}`);
@@ -1634,7 +1636,7 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                       · {activeDisplayTitle}
                     </span>
                     {hiddenUnread > 0 && (
-                      <span className="inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-blue-500/15 px-1 text-[10px] font-medium tabular-nums text-blue-600 lg:hidden dark:text-blue-400">
+                      <span className="inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--signal-trace)]/15 px-1 text-[12px] font-medium tabular-nums text-[var(--signal-trace)] lg:hidden">
                         {hiddenUnread > 99 ? "99+" : hiddenUnread}
                       </span>
                     )}
@@ -1644,14 +1646,14 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
               {!MOCK && (
                 <span
                   className={cn(
-                    "inline-flex items-center gap-1 text-[10px]",
+                    "inline-flex items-center gap-1 text-[12px]",
                     SSE_CONNECTION_STATUS[sseStatus].className,
                   )}
                   title={SSE_CONNECTION_STATUS[sseStatus].title}
                 >
                   {sseStatus === "connected" && (
                     <>
-                      <span className="size-1 animate-pulse rounded-full bg-emerald-500" />
+                      <span className="size-1 animate-pulse rounded-full bg-[var(--signal-ok)]" />
                       {SSE_CONNECTION_STATUS[sseStatus].label}
                     </>
                   )}
@@ -1720,9 +1722,9 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                           type="button"
                           onClick={() => setConfirmNewMain(true)}
                           disabled={creatingMain}
-                          title="新建主 Agent 会话（清空上下文，任务状态保留）"
-                          aria-label="新建主 Agent 会话"
-                          className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent/60 hover:text-foreground disabled:opacity-50"
+                          title="新建总指挥官会话（清空上下文，任务状态保留）"
+                          aria-label="新建总指挥官会话"
+                          className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-[12.5px] text-muted-foreground hover:bg-accent/60 hover:text-foreground disabled:opacity-50"
                         >
                           {creatingMain ? (
                             <Loader2Icon className="size-3.5 animate-spin" />
@@ -1770,14 +1772,14 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                         ) : (
                           <RotateCwIcon className="size-3.5" />
                         )}
-                        加载更早的 Worker
+                        加载更早队员
                       </button>
                     )}
                   </div>
                 );
               })}
               {mainLoaded && !workerSessions.length && (
-                <div className="px-2 py-1 text-xs text-muted-foreground">暂无运行中的 Worker 会话。</div>
+                <div className="px-2 py-1 text-xs text-muted-foreground">暂无运行中的特战队员会话。</div>
               )}
             </div>
           </ScrollArea>
@@ -1786,7 +1788,9 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
         {/* Right: transcript */}
         <SideQuestionWorkspace
           side={side}
-          label={active.role === "worker" ? `Worker #${active.intent_id} · ${activeDisplayTitle}` : activeDisplayTitle}
+          label={
+            active.role === "worker" ? `特战队员 #${active.intent_id} · ${activeDisplayTitle}` : activeDisplayTitle
+          }
         >
           <div className="flex min-h-0 flex-1 min-w-0 flex-col overflow-hidden rounded-lg border bg-card">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-2 sm:px-4 sm:py-2.5">
@@ -1795,13 +1799,13 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                 const meta = isWorker ? sessionMeta.get(active.id) : undefined;
                 // Worker: the intent moved into the transcript as a message, so the
                 // header shows a stable generic label (intent JSON stays on hover).
-                const title = isWorker ? "Worker 执行会话" : active.title;
+                const title = isWorker ? "特战队员会话" : active.title;
                 const titleEl = <span className="min-w-0 truncate text-sm font-medium">{title}</span>;
                 return meta?.json ? (
                   <Tooltip>
                     <TooltipTrigger asChild>{titleEl}</TooltipTrigger>
                     <TooltipContent side="bottom" align="start" className="max-h-80 max-w-sm overflow-auto p-0">
-                      <pre className="p-2 text-[10px] leading-relaxed">{JSON.stringify(meta.json, null, 2)}</pre>
+                      <pre className="p-2 text-[12px] leading-relaxed">{JSON.stringify(meta.json, null, 2)}</pre>
                     </TooltipContent>
                   </Tooltip>
                 ) : (
@@ -1836,13 +1840,13 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                 <Badge variant="outline">来源任务 #{active.source_task_id} · 只读历史</Badge>
               )}
               {active.live && (
-                <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
-                  <span className="size-1 animate-pulse rounded-full bg-blue-500" />
+                <span className="inline-flex items-center gap-1 rounded bg-[var(--signal-trace)]/15 px-1.5 py-0.5 text-[12px] font-medium text-[var(--signal-trace)]">
+                  <span className="size-1 animate-pulse rounded-full bg-[var(--signal-trace)]" />
                   实时
                 </span>
               )}
               {activeState?.hasMore && (
-                <span className="text-[10px] text-muted-foreground" title="向上滚动加载更早历史">
+                <span className="text-[12px] text-muted-foreground" title="向上滚动加载更早历史">
                   ↑ 更早历史
                 </span>
               )}
@@ -1894,7 +1898,7 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                   <div className="min-w-0">
                     <span className="font-medium text-destructive">此意图已被用户删除</span>
                     <span className="text-muted-foreground">
-                      （已停止执行，规划者已收到通知；意图与产出保留，可在下方查看历史）
+                      （已停止执行，作战参谋已收到通知；意图与产出保留，可在下方查看历史）
                     </span>
                     {dm.deleteReason && (
                       <p className="mt-1 break-words text-foreground">
@@ -1934,7 +1938,7 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                     加载活动流…
                   </div>
                 ) : activeState?.error ? (
-                  <div className="flex items-center gap-2 pl-9 text-xs text-red-500">
+                  <div className="flex items-center gap-2 pl-9 text-xs text-[var(--signal-bad)]">
                     <CircleXIcon className="size-3.5" />
                     加载失败：{activeState.error}
                     <Button
@@ -1955,8 +1959,18 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                     focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
                   />
                 ) : (
-                  <div className="pl-9 text-xs text-muted-foreground">
-                    {isMain ? "还没有对话。在下方给主 Agent 发消息，引导探索方向或介入流程。" : "暂无活动记录。"}
+                  <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+                    <span className="flex size-11 items-center justify-center rounded-full border border-dashed bg-muted/40 text-muted-foreground">
+                      <MessageSquareIcon className="size-5" />
+                    </span>
+                    <div className="space-y-1">
+                      <p className="text-sm font-medium">{isMain ? "对话尚未开始" : "暂无活动记录"}</p>
+                      <p className="max-w-xs text-xs text-muted-foreground">
+                        {isMain
+                          ? "在下方给总指挥官发消息，引导探索方向或介入流程。"
+                          : "该会话产生动作后会在这里同步。"}
+                      </p>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1997,9 +2011,11 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                   <MentionTextarea
                     inputGroup
                     rows={1}
-                    aria-label="给主 Agent 发消息"
+                    aria-label="给总指挥官发消息"
                     placeholder={
-                      mainBusy ? "主 Agent 正在运行，可输入 /btw 提问…" : "给主 Agent 发消息，@ 引用漏洞、资产等…"
+                      mainBusy
+                        ? "总指挥官正在运行，可输入 /btw 提问…"
+                        : "给总指挥官发消息，@ 引用漏洞、资产等…"
                     }
                     value={input}
                     disabled={sending}
@@ -2012,49 +2028,54 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                     className="max-h-36 min-h-9 overflow-y-auto"
                   />
                   <InputGroupAddon align="block-end">
-                    <InputGroupButton size="xs" variant="ghost" onClick={windowDialog.open}>
-                      运行窗口
-                    </InputGroupButton>
-                    <InputGroupButton
-                      size="icon-xs"
-                      variant="ghost"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={mainBusy || uploading}
-                      title="上传文件"
-                      aria-label="上传文件"
-                    >
-                      {uploading ? <Loader2Icon className="animate-spin" /> : <PaperclipIcon />}
-                    </InputGroupButton>
-                    {mainBusy && isBtwCommand(input) && (
-                      <InputGroupButton size="icon-xs" onClick={send} aria-label="发送旁路问题">
-                        <ArrowUpIcon />
-                      </InputGroupButton>
-                    )}
-                    {mainBusy ? (
+                    <div className="ml-auto flex items-center gap-1">
                       <InputGroupButton
-                        className="ml-auto"
-                        size="icon-xs"
-                        variant="destructive"
-                        onClick={stop}
-                        disabled={stopping}
-                        title="停止当前执行"
-                        aria-label="停止当前执行"
+                        size="xs"
+                        variant="ghost"
+                        onClick={windowDialog.open}
+                        title="设置任务定时计划"
                       >
-                        {stopping ? <Loader2Icon className="animate-spin" /> : <SquareIcon />}
+                        <CalendarClockIcon /> 定时任务
                       </InputGroupButton>
-                    ) : (
                       <InputGroupButton
-                        className="ml-auto"
-                        size="icon-xs"
-                        variant="default"
-                        onClick={send}
-                        disabled={(!input.trim() && attachments.length === 0) || sending}
-                        title="发送消息"
-                        aria-label="发送消息"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={mainBusy || uploading}
+                        title="上传附件"
+                        aria-label="上传附件"
                       >
-                        {sending ? <Loader2Icon className="animate-spin" /> : <ArrowUpIcon />}
+                        {uploading ? <Loader2Icon className="animate-spin" /> : <PaperclipIcon />} 上传附件
                       </InputGroupButton>
-                    )}
+                      {mainBusy && isBtwCommand(input) && (
+                        <InputGroupButton size="xs" onClick={send} aria-label="发送旁路提问">
+                          <ArrowUpIcon /> 旁路提问
+                        </InputGroupButton>
+                      )}
+                      {mainBusy ? (
+                        <InputGroupButton
+                          size="sm"
+                          variant="destructive"
+                          onClick={stop}
+                          disabled={stopping}
+                          title="停止当前执行"
+                          aria-label="停止执行"
+                        >
+                          {stopping ? <Loader2Icon className="animate-spin" /> : <SquareIcon />} 停止执行
+                        </InputGroupButton>
+                      ) : (
+                        <InputGroupButton
+                          size="sm"
+                          variant="default"
+                          onClick={send}
+                          disabled={(!input.trim() && attachments.length === 0) || sending}
+                          title="发送消息"
+                          aria-label="发送消息"
+                        >
+                          {sending ? <Loader2Icon className="animate-spin" /> : <ArrowUpIcon />} 发送消息
+                        </InputGroupButton>
+                      )}
+                    </div>
                   </InputGroupAddon>
                 </InputGroup>
               </div>
@@ -2066,8 +2087,8 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                   <MentionTextarea
                     inputGroup
                     rows={1}
-                    aria-label={`给 Worker #${active.intent_id} 发消息`}
-                    placeholder={`给 Worker #${active.intent_id} 发消息，@ 引用记录，调整执行方向…`}
+                    aria-label={`给特战队员 #${active.intent_id} 发消息`}
+                    placeholder={`给特战队员 #${active.intent_id} 发消息，@ 引用记录，调整执行方向…`}
                     value={workerMessage}
                     onValueChange={(value) => {
                       setWorkerMessage(value);
@@ -2085,7 +2106,7 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                   <InputGroupAddon align="block-end">
                     <span
                       className={cn(
-                        "px-1 text-[10px] tabular-nums text-muted-foreground",
+                        "px-1 text-[12px] tabular-nums text-muted-foreground",
                         workerMessageCharCount(workerMessage) > MAX_WORKER_MESSAGE_CHARS && "text-destructive",
                       )}
                     >
@@ -2103,8 +2124,8 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
                         variant="destructive"
                         onClick={() => void controlWorker(active, "pause")}
                         disabled={controllingIntent === active.intent_id}
-                        title="暂停当前 Worker"
-                        aria-label="暂停当前 Worker"
+                        title="暂停特战队员"
+                        aria-label="暂停特战队员"
                       >
                         {controllingIntent === active.intent_id ? (
                           <Loader2Icon className="animate-spin" />
@@ -2170,18 +2191,18 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
         >
           <AlertDialogContent className="max-w-[min(32rem,calc(100vw-2rem))]">
             <AlertDialogHeader>
-              <AlertDialogTitle>删除 Worker #{cancelIntent?.intent_id}？</AlertDialogTitle>
+              <AlertDialogTitle>删除特战队员 #{cancelIntent?.intent_id}？</AlertDialogTitle>
               <AlertDialogDescription className="break-words whitespace-normal">
                 {deleteMode === "hard" ? (
                   <>
                     <strong>真删除</strong>会物理移除该意图，以及<strong>仅由它支撑</strong>
                     的下游节点（级联到叶子，避免留下孤立数据）；共享节点、目标和任务根事实会保留。
-                    <strong>此操作不可恢复。</strong>规划者会收到删除通知并据此重新规划。
+                    <strong>此操作不可恢复。</strong>作战参谋会收到删除通知并据此重新规划。
                   </>
                 ) : (
                   <>
                     <strong>假删除</strong>会把该意图置为「已删除」并记录删除原因，意图节点、执行记录、
-                    已登记的事实和漏洞<strong>都会保留</strong>。规划者会收到「该意图由用户删除 + 原因」并据此重新规划。
+                    已登记的事实和漏洞<strong>都会保留</strong>。作战参谋会收到「该意图由用户删除 + 原因」并据此重新规划。
                   </>
                 )}
               </AlertDialogDescription>
@@ -2244,7 +2265,7 @@ export function SessionsTab({ taskId, onTaskWindowSaved }: { taskId: string; onT
             <AlertDialogHeader>
               <AlertDialogTitle>开启新会话？</AlertDialogTitle>
               <AlertDialogDescription className="break-words whitespace-normal">
-                当前会话会被归档（可随时切回），主 Agent 将以干净的上下文继续。任务的图谱、资产、目标不受影响。
+                当前会话会被归档（可随时切回），总指挥官将以干净的上下文继续。任务的图谱、资产、目标不受影响。
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

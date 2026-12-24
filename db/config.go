@@ -435,6 +435,13 @@ func (d *DB) SetActiveProfile(id int64) error {
 	return tx.Commit()
 }
 
+// ClearActiveProfile 取消激活：把所有配置的 is_default 置为 false。
+// 用于「取消激活」按钮——系统允许暂时不设默认模型，改由任务/会话自行绑定。
+func (d *DB) ClearActiveProfile() error {
+	_, err := d.Exec(`UPDATE llm_profiles SET is_default=false WHERE is_default`)
+	return err
+}
+
 // ---------- Agents / prompts ----------
 
 type Agent struct {

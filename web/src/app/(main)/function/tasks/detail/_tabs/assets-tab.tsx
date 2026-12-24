@@ -16,6 +16,7 @@ import {
   SearchIcon,
   SmartphoneIcon,
   Trash2Icon,
+  BoxesIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -34,6 +35,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
@@ -53,13 +55,13 @@ import { CyberspaceObservationPreview } from "./cyberspace-observation-preview";
 const PAGE_SIZES = [25, 50, 100, 200];
 
 const METHOD_COLOR: Record<string, string> = {
-  DELETE: "bg-red-100 text-red-700",
-  GET: "bg-emerald-100 text-emerald-700",
-  HEAD: "bg-purple-100 text-purple-700",
-  OPTIONS: "bg-slate-100 text-slate-600",
-  PATCH: "bg-orange-100 text-orange-700",
-  POST: "bg-blue-100 text-blue-700",
-  PUT: "bg-amber-100 text-amber-700",
+  DELETE: "bg-[var(--signal-bad)]/12 text-[var(--signal-bad)]",
+  GET: "bg-[var(--signal-ok)]/12 text-[var(--signal-ok)]",
+  HEAD: "bg-[var(--signal-trace)]/12 text-[var(--signal-trace)]",
+  OPTIONS: "bg-muted text-muted-foreground",
+  PATCH: "bg-[var(--signal-warn)]/12 text-[var(--signal-warn)]",
+  POST: "bg-[var(--signal-trace)]/12 text-[var(--signal-trace)]",
+  PUT: "bg-[var(--signal-warn)]/12 text-[var(--signal-warn)]",
 };
 
 const TABS: { key: NewAssetType; label: string; icon: LucideIcon }[] = [
@@ -99,7 +101,7 @@ function MethodBadge({ method }: { method: string }) {
   return (
     <span
       className={cn(
-        "inline-block rounded px-1.5 py-0.5 font-mono font-semibold text-[10px] leading-none",
+        "inline-block rounded px-1.5 py-0.5 font-mono font-semibold text-[12px] leading-none",
         METHOD_COLOR[normalized] ?? "bg-muted text-muted-foreground",
       )}
     >
@@ -109,10 +111,10 @@ function MethodBadge({ method }: { method: string }) {
 }
 
 function statusTone(code: number) {
-  if (code >= 500) return "text-red-500";
-  if (code >= 400) return "text-amber-500";
-  if (code >= 300) return "text-blue-500";
-  if (code >= 200) return "text-emerald-500";
+  if (code >= 500) return "text-[var(--signal-bad)]";
+  if (code >= 400) return "text-[var(--signal-warn)]";
+  if (code >= 300) return "text-[var(--signal-trace)]";
+  if (code >= 200) return "text-[var(--signal-ok)]";
   return "text-muted-foreground";
 }
 
@@ -197,8 +199,16 @@ function AssetCard({
   } else {
     tableRows = (
       <TableRow>
-        <TableCell colSpan={cols.length} className="py-10 text-center text-muted-foreground text-sm">
-          当前分类暂无测试资产
+        <TableCell colSpan={cols.length} className="py-12">
+          <Empty className="border-0">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <BoxesIcon />
+              </EmptyMedia>
+              <EmptyTitle>当前分类暂无资产</EmptyTitle>
+              <EmptyDescription>任务探测到该分类资产后会自动登记在这里。</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         </TableCell>
       </TableRow>
     );
@@ -382,6 +392,18 @@ export function AssetsTab({ taskId }: { taskId: string }) {
     setQuery("");
     setDslError("");
   }, [tab]);
+
+  // 首次拿到分类计数时，如果默认分类是空的，就落到第一个有资产的分类，避免开屏即空白。
+  const autoPickedTab = React.useRef(false);
+  React.useEffect(() => {
+    if (autoPickedTab.current) return;
+    const totalCount = TABS.reduce((sum, item) => sum + (counts[item.key] ?? 0), 0);
+    if (totalCount === 0) return;
+    autoPickedTab.current = true;
+    if ((counts[tab] ?? 0) > 0) return;
+    const firstNonEmpty = TABS.find((item) => (counts[item.key] ?? 0) > 0);
+    if (firstNonEmpty) setTab(firstNonEmpty.key);
+  }, [counts, tab]);
 
   // Query / tab / page-size changes restart server pagination.
   // biome-ignore lint/correctness/useExhaustiveDependencies: these controls intentionally reset server pagination.
@@ -669,7 +691,7 @@ export function AssetsTab({ taskId }: { taskId: string }) {
                         return (
                           <span
                             key={`${asset.id}-${item.type ?? ""}-${item.username ?? ""}-${JSON.stringify(item)}`}
-                            className="inline-flex items-center gap-1 text-[11px]"
+                            className="inline-flex items-center gap-1 text-[12.5px]"
                           >
                             <KeyRoundIcon className="size-3 text-muted-foreground" />
                             <span className="font-mono">{item.type || item.username || "认证"}</span>

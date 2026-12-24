@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 
@@ -10,7 +10,7 @@ export default function NotFound() {
       <h1 className="font-semibold text-2xl">Page not found.</h1>
       <p className="text-muted-foreground">The page you are looking for could not be found.</p>
       <Link prefetch={false} replace href="/function/tasks">
-        <Button variant="outline">Go back home</Button>
+        <Button variant="outline">返回首页</Button>
       </Link>
     </div>
   );

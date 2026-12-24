@@ -1968,6 +1968,21 @@ func (s *Server) pgActivateProfile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
+// pgDeactivateProfile 取消激活：清空默认配置但不删除任何配置。
+// 取消后全局不再有生效模型，任务/会话需要自行绑定配置才能调用。
+func (s *Server) pgDeactivateProfile(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	if err := pg.ClearActiveProfile(); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	s.invalidateProfileAgents() // 默认配置变化会影响钉住任务的回退链
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
 // pgLLMPoolStatus reports the failover ("轮询") switches, the resolved chain order
 // and every profile's circuit-breaker state — what the LLM page renders as the
 // "轮询顺序" strip and the per-card health badges.

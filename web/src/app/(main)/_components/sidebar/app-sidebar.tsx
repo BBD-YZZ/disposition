@@ -37,30 +37,30 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
   return (
     <Sidebar {...props} variant={variant} collapsible={collapsible}>
-      <SidebarHeader className="p-2">
+      <SidebarHeader className="px-2.5 pt-3.5 pb-2">
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild size="lg" tooltip={APP_CONFIG.name}>
-              <Link prefetch={false} href="/function/tasks" className="flex items-center gap-2.5">
-                <span className="relative flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-background/40">
+            <SidebarMenuButton asChild size="lg" tooltip={APP_CONFIG.name} className="hover:bg-transparent">
+              <Link prefetch={false} href="/dashboard" className="flex items-center gap-2.5">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-border bg-card">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src="/logo.png"
                     alt="Disposition"
-                    width={20}
-                    height={20}
-                    className="size-5 object-contain"
+                    width={18}
+                    height={18}
+                    className="size-[18px] object-contain"
                   />
-                  <span className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-emerald-400 ring-2 ring-sidebar shadow-[0_0_8px_rgb(52_211_153)]" />
                 </span>
                 <span className="grid min-w-0 leading-tight group-data-[collapsible=icon]:hidden">
-                  <span className="truncate font-semibold text-[15px] tracking-tight">{APP_CONFIG.name}</span>
-                  <span className="mono-label truncate">control deck</span>
+                  <span className="truncate font-semibold text-[14px] tracking-[-0.01em]">{APP_CONFIG.name}</span>
+                  <span className="truncate text-[13px] text-muted-foreground">渗透测试工作台</span>
                 </span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
+        <div className="mt-2.5 mb-1 h-px bg-sidebar-border group-data-[collapsible=icon]:hidden" />
       </SidebarHeader>
       <SidebarContent>
         <NavMain items={sidebarItems} />

@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import * as React from "react";
 
@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner";
 
 import { AssetDslSearch } from "@/components/asset-dsl-search";
+import { PageHeader } from "@/components/instrument";
 import { ScopeTextEditor } from "@/components/scope-text-editor";
 import {
   AlertDialog,
@@ -64,13 +65,13 @@ import type { Asset, Company, CompanyScopeRule } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const METHOD_COLOR: Record<string, string> = {
-  GET: "bg-emerald-100 text-emerald-700",
-  POST: "bg-blue-100 text-blue-700",
-  PUT: "bg-amber-100 text-amber-700",
-  PATCH: "bg-orange-100 text-orange-700",
-  DELETE: "bg-red-100 text-red-700",
-  HEAD: "bg-purple-100 text-purple-700",
-  OPTIONS: "bg-slate-100 text-slate-600",
+  GET: "bg-[var(--signal-ok)]/12 text-[var(--signal-ok)]",
+  POST: "bg-[var(--signal-trace)]/12 text-[var(--signal-trace)]",
+  PUT: "bg-[var(--signal-warn)]/14 text-[var(--signal-warn)]",
+  PATCH: "bg-[var(--signal-warn)]/14 text-[var(--signal-warn)]",
+  DELETE: "bg-[var(--signal-bad)]/12 text-[var(--signal-bad)]",
+  HEAD: "bg-muted text-muted-foreground",
+  OPTIONS: "bg-muted text-muted-foreground",
 };
 
 function MethodBadge({ method }: { method: string }) {
@@ -78,7 +79,7 @@ function MethodBadge({ method }: { method: string }) {
   return (
     <span
       className={cn(
-        "inline-block rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none",
+        "inline-block rounded px-1.5 py-0.5 font-mono text-[12px] font-semibold leading-none",
         METHOD_COLOR[m] ?? "bg-muted text-muted-foreground",
       )}
     >
@@ -88,23 +89,23 @@ function MethodBadge({ method }: { method: string }) {
 }
 
 function statusTone(code: number) {
-  if (code >= 500) return "text-red-500";
-  if (code >= 400) return "text-amber-500";
-  if (code >= 300) return "text-blue-500";
-  if (code >= 200) return "text-emerald-500";
+  if (code >= 500) return "text-[var(--signal-bad)]";
+  if (code >= 400) return "text-[var(--signal-warn)]";
+  if (code >= 300) return "text-[var(--signal-trace)]";
+  if (code >= 200) return "text-[var(--signal-ok)]";
   return "text-muted-foreground";
 }
 
 const PAGE_SIZES = [25, 50, 100, 200];
 
 const TABS: { key: string; label: string; icon: LucideIcon }[] = [
-  { key: "company", label: "企业", icon: BuildingIcon },
-  { key: "root_domain", label: "根域名", icon: GlobeIcon },
-  { key: "ip", label: "IP", icon: NetworkIcon },
-  { key: "subdomain", label: "子域名", icon: GlobeIcon },
-  { key: "app", label: "应用", icon: SmartphoneIcon },
-  { key: "service", label: "服务", icon: LayoutTemplateIcon },
-  { key: "endpoint", label: "接口", icon: LinkIcon },
+  { key: "company", label: "企业资产", icon: BuildingIcon },
+  { key: "root_domain", label: "根域资产", icon: GlobeIcon },
+  { key: "ip", label: "IP 资产", icon: NetworkIcon },
+  { key: "subdomain", label: "子域资产", icon: GlobeIcon },
+  { key: "app", label: "应用资产", icon: SmartphoneIcon },
+  { key: "service", label: "服务资产", icon: LayoutTemplateIcon },
+  { key: "endpoint", label: "接口资产", icon: LinkIcon },
 ];
 
 export default function AssetsPage() {
@@ -314,25 +315,28 @@ export default function AssetsPage() {
 
   return (
     <div className="flex h-[calc(100vh-6rem)] min-h-0 flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">资产</h1>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-sm text-muted-foreground">
-            共 <span className="tabular-nums">{totalAssets}</span> 项资产
-          </span>
-          {selected.size > 0 && (
-            <Button variant="destructive" size="sm" onClick={() => openDelete(Array.from(selected) as number[])}>
-              <Trash2Icon className="size-3.5" /> 删除已选 ({selected.size})
+      <PageHeader
+        index="05"
+        channel="ASSETS / REGISTRY"
+        title="资产中心"
+        subtitle="企业、域名、IP、端口与站点 · 统一资产库"
+        meta={
+          <span className="tech text-[12px] text-muted-foreground tabular-nums">共 {totalAssets} 项资产</span>
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {selected.size > 0 && (
+              <Button variant="destructive" size="sm" onClick={() => openDelete(Array.from(selected) as number[])}>
+                <Trash2Icon className="size-3.5" /> 删除已选 ({selected.size})
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
+              <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> 刷新列表
             </Button>
-          )}
-          <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
-            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> 刷新
-          </Button>
-          <CompanyDialog onSaved={refresh} />
-        </div>
-      </div>
+            <CompanyDialog onSaved={refresh} />
+          </div>
+        }
+      />
 
       <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-4">
         <div className="overflow-x-auto overflow-y-hidden">
@@ -374,7 +378,7 @@ export default function AssetsPage() {
                         {c.scope?.length ? (
                           <div className="flex flex-wrap gap-1">
                             {c.scope.map((s, i) => (
-                              <Badge key={i} variant="secondary" className="font-mono text-[11px]">
+                              <Badge key={i} variant="secondary" className="font-mono text-[12.5px]">
                                 {s.raw}
                               </Badge>
                             ))}
@@ -611,7 +615,7 @@ export default function AssetsPage() {
                     href={a.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-blue-600 hover:underline dark:text-blue-400"
+                    className="text-[var(--signal-trace)] hover:underline"
                   >
                     {a.domain || a.url}
                   </a>
@@ -625,7 +629,7 @@ export default function AssetsPage() {
                     <Checkbox checked={selected.has(a.id)} onCheckedChange={() => toggleSelect(a.id)} />
                   </TableCell>
                   <TableCell className="text-xs">
-                    <Badge variant={isHttp ? "default" : "secondary"} className="font-mono text-[10px]">
+                    <Badge variant={isHttp ? "default" : "secondary"} className="font-mono text-[12px]">
                       {svc || "—"}
                     </Badge>
                   </TableCell>
@@ -657,7 +661,7 @@ export default function AssetsPage() {
                         const item = authItem as Record<string, string>;
                         const label = item.type || item.username || "认证";
                         return (
-                          <span key={i} className="inline-flex items-center gap-1 text-[11px]">
+                          <span key={i} className="inline-flex items-center gap-1 text-[12.5px]">
                             <KeyRoundIcon className="size-3 text-muted-foreground" />
                             <span className="font-mono">{label}</span>
                           </span>
@@ -933,7 +937,7 @@ function Chips({ items, mono }: { items: string[]; mono?: boolean }) {
   return (
     <div className="flex flex-wrap gap-1">
       {clean.map((s, i) => (
-        <Badge key={i} variant="outline" className={cn("text-[10px]", mono && "font-mono")}>
+        <Badge key={i} variant="outline" className={cn("text-[12px]", mono && "font-mono")}>
           {s}
         </Badge>
       ))}
