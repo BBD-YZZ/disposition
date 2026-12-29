@@ -1062,6 +1062,19 @@ func resetPlannerTimer(timer *time.Timer, d time.Duration) {
 	timer.Reset(d)
 }
 
+// goalMetDrainPending 返回“所有目标已达成”时仍需排空的未完成意图数（open/running）。
+// >0 时引擎不立刻结束任务，而是让 worker 把剩余意图跑完后再收尾落 done。
+func goalMetDrainPending(t *Task) int {
+	if t == nil || t.Store == nil {
+		return 0
+	}
+	n, err := t.Store.CountActiveIntents()
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
 func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	interval := plannerHeartbeatInterval(t)
 	// 心跳定时器在 loop 入口臂 = 从任务 start 计时:即使是跳过首轮 planner 的 seed 任务
@@ -1162,7 +1175,17 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				return
 			}
 			log.Printf("[planner] task %s 判定目标达成: %s", t.ID, reason)
-			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
+			// 收尾排空硬保护：目标全部达成但仍有 open/running 意图时，不立刻落 done、
+			// 也不 cancelExec 杀在跑 worker。此时 open 目标已清空，后续 runRound 会走
+			// goalless 分支（planner 停跑、不再新增意图），由 worker 把剩余意图跑完后，
+			// 再用 SetTaskStatusGuarded(done) 收尾。
+			if n := goalMetDrainPending(t); n > 0 {
+				log.Printf("[planner] task %s 目标已达成，但仍有 %d 个未完成意图，进入收尾排空", t.ID, n)
+				e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
+					Summary: fmt.Sprintf("所有目标已达成；仍有 %d 个未完成意图，等待执行完毕后再结束任务", n)})
+				break
+			}
+			// 所有目标达成且没有未完成意图 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
 			won, err := e.m.SetTaskStatusGuarded(t.ID, "done")
 			if err != nil {
 				log.Printf("[planner] task %s 标记完成落库失败: %v", t.ID, err)

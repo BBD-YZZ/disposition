@@ -1,6 +1,8 @@
 ---
 name: owasp-top-10-testing
 description: 按 OWASP Top 10:2025 或 OWASP API Security Top 10:2023 组织授权安全评估，并逐类说明 Disposition 实际测试、证据与覆盖限制。用户要求 OWASP Top 10 评估、分类报告或合规映射时使用。
+tags:
+  cwe: [CWE-22, CWE-78, CWE-79, CWE-89, CWE-94, CWE-287, CWE-352, CWE-400, CWE-434, CWE-502, CWE-601, CWE-611, CWE-639, CWE-798, CWE-862, CWE-918]
 license: "Apache-2.0; includes OWASP material under CC-BY-3.0 and CC-BY-SA-4.0; see THIRD-PARTY-NOTICES.txt"
 metadata:
   author: usestrix

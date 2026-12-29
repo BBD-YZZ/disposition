@@ -55,6 +55,8 @@ func (s *Server) Close() {
 		}
 		s.archiveWG.Wait()
 		s.backgroundWG.Wait()
+		// 后台任务（含 agent/工作流）已收尾，统一关闭池化的 MCP 连接与子进程。
+		closeMCPPool()
 		if s.side != nil {
 			<-s.side.done
 		}

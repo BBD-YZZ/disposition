@@ -23,6 +23,8 @@ import (
 // into the frontier. It is the sole intent generator.
 type Planner struct {
 	findingRecorder   FindingRecorder
+	finder            FindingSearcher
+	knowledge         KnowledgeSearcher
 	prov              llm.Provider
 	model             string
 	tx                *transcript.Store                      // raw LLM conversation persistence (nil = off)
@@ -47,10 +49,20 @@ type Planner struct {
 	// dispatch it step-by-step over rounds instead of front-loading it in parallel.
 	todoMu sync.Mutex
 	todos  map[int64]*actool.TodoStore
+
+	// recallSig 记住每个任务上一次注入的「历史同类漏洞」关键词签名：同一任务关键词没变时
+	// 不重复注入（planner 图一变就唤醒，每轮重塞同一批历史纯属浪费 token）。见 finding_recall.go。
+	recallMu  sync.Mutex
+	recallSig map[int64]string
+
+	// kbSig 与 recallSig 同思路，用于知识库自动检索注入去重（见 knowledge_recall.go）。
+	kbMu  sync.Mutex
+	kbSig map[int64]string
 }
 
 func NewPlanner(prov llm.Provider, model, workDir string, tx *transcript.Store, window, maxTurns int) *Planner {
-	return &Planner{prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns, todos: map[int64]*actool.TodoStore{}}
+	return &Planner{prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns,
+		todos: map[int64]*actool.TodoStore{}, recallSig: map[int64]string{}, kbSig: map[int64]string{}}
 }
 
 func (p *Planner) SetCompactionWindowResolver(fn func() int) { p.windowFn = fn }
@@ -366,6 +378,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	p.compactor.OnPlannerRound(ctx, ts)
 	tsx := NewToolSet(ts, "planner")
 	tsx.SetFindingRecorder(p.findingRecorder)
+	tsx.SetFindingSearcher(p.finder)
+	tsx.SetKnowledgeSearcher(p.knowledge)
 	if as != nil {
 		tsx.SetAssetStore(as, as.Companies())
 	}
@@ -402,6 +416,15 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// 只留静态规划正文。move-out 让 system 每轮稳定、更利于缓存；代价是若单轮变长，态势可能
 	// 被 compaction 压缩（planner 单轮通常短，风险低）。situational 会拼进下方 input。
 	situational := renderTriggers(ts, triggers) + renderGraphOverview(tsx.graphOverviewData())
+	// M8-C：把平台历史同类漏洞按需注入本轮态势（关键词没变就跳过，见 finding_recall.go）。
+	recallTexts := recallSourceTexts(goal, ts, triggers)
+	if blk := p.recallForRound(taskID, recallTexts...); blk != "" {
+		situational += blk
+	}
+	// 知识库 RAG：按任务目标/意图关键词检索平台安全知识库并注入本轮态势（同样按签名去重）。
+	if blk := p.knowledgeRecallForRound(ctx, taskID, recallTexts...); blk != "" {
+		situational += blk
+	}
 	// 任务级 deadline / 终局模式(经 ctx 注入,见 taskclock.go)。终局那一轮把任务超时
 	// planner 收尾词作为【本轮操作指令】拼进本轮 user 输入(随 situational),让它只做最后
 	// 目标判定、不产新意图。

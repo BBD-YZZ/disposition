@@ -3,9 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/norma/skill"
@@ -67,7 +67,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 		// OR skill-gated (named in a visible skill's mcps field). Directly-visible
 		// and NOT gated → global (unlocked from session start). Skill-gated →
 		// deferred until that skill is invoked (regardless of direct visibility).
-		var closers []io.Closer
+		var releases []func()
 		serverTools := map[string][]string{} // server name → its tool names
 		var allNames, globalNames []string
 		globalSet := map[string]bool{}
@@ -88,19 +88,15 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 					// Startup discovery reports incomplete configs once; agent runs must not retry them.
 					continue
 				}
-				cl, err := connectMCP(ctx, m)
+				ts, release, err := acquireMCPTools(ctx, m)
 				if err != nil {
-					log.Printf("[mcp] %s 连接失败: %v", m.Name, err)
+					log.Printf("[mcp] %s 连接或 tools/list 失败: %v", m.Name, err)
 					continue
 				}
-				closers = append(closers, cl)
-				ts, err := cl.Tools(ctx)
-				if err != nil {
-					log.Printf("[mcp] %s tools/list 失败: %v", m.Name, err)
-					continue
-				}
+				releases = append(releases, release)
+				guard := mcpGuardFor(m)
 				for _, t := range ts {
-					extra = append(extra, meterTool(t, pg, db.MCPToolUsageKey(m.ID, t.Name()), a.Key, runInfo))
+					extra = append(extra, meterTool(wrapMCPToolGuard(t, guard), pg, db.MCPToolUsageKey(m.ID, t.Name()), a.Key, runInfo))
 					allNames = append(allNames, t.Name())
 					serverTools[m.Name] = append(serverTools[m.Name], t.Name())
 					if directVisible && !skillGated {
@@ -146,7 +142,10 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 			// so the run's task/session ids ride in on the ctx (agent.RunInfo). Read it
 			// once here — this closure is rebuilt per run, so the captured value always
 			// belongs to this run.
-			extra = append(extra, meterSkillTool(reg.Tool(), pg, reg, a.Key, runInfo))
+			// M7-B: same Skill contract as the SDK tool, but an oversized body is
+			// clipped to its opening section plus a navigation footer (full path +
+			// sibling docs), so one invocation no longer dumps 20 KB into context.
+			extra = append(extra, meterSkillTool(agent.SlimSkillTool(reg), pg, reg, a.Key, runInfo))
 		}
 
 		// host tools (traffic / orchestration / custom) — added to every agent's base;
@@ -170,8 +169,10 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 		}
 
 		cleanup := func() {
-			for _, c := range closers {
-				_ = c.Close()
+			for _, release := range releases {
+				if release != nil {
+					release()
+				}
 			}
 		}
 		def := agent.DeferredInfo{
@@ -261,6 +262,28 @@ func seedPrompts(pg *db.DB) {
 // and缺省入参 get injected. MCP/skill/host tools have no row and pass through.
 func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	agent.FindingTrafficBindingEnabled = func() bool { return pg.GetBool(settingAgentTrafficBinding, false) }
+	// M7: non-core tools lose their inline schema when this switch is on. Read per
+	// assembly so flipping it takes effect on the next run without a restart.
+	agent.ToolDeferBuiltin = func() bool { return pg.GetBool(settingToolDeferBuiltin, false) }
+	// M8-C: 历史同类漏洞检索注入（默认关；对齐原版上下文，仅按需开启做 A/B）。
+	// 每轮实时读取，改设置无需重启。
+	agent.FindingRecallEnabled = func() bool { return pg.GetBool(settingFindingRecall, false) }
+	// 知识库 RAG 自动注入（默认关；对齐原版上下文，仅按需开启做 A/B）。
+	// 每轮实时读取，改设置无需重启。
+	agent.KnowledgeRecallEnabled = func() bool { return pg.GetBool(settingKBRecall, false) }
+	// M9-A: 技能正文预算（0=不截断，缺省 8000）。每轮装配 Skill 工具时读取，
+	// 改设置对下一轮生效，无需重启。未配置/非法时返回 ok=false 走内置默认值。
+	agent.SkillInlineLimit = func() (int, bool) {
+		v, ok, err := pg.GetSetting(settingSkillInlineMax)
+		if err != nil || !ok {
+			return 0, false
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		return n, true
+	}
 	// Seed the built-in domain tools (first-insert only; DO NOTHING preserves edits).
 	// No startup prune: rows we didn't seed are left alone so future user-defined
 	// custom tools (system=false, added via the UI) survive restarts.
@@ -418,12 +441,15 @@ func seedInstalledSkillVisibility(pg *db.DB, skillDir string) {
 // (they only need the AssetStore); the exploration-graph tools refuse with a
 // clear message via ToolSet.needExploration. Binding one of them to a task-less
 // agent in the tools table is therefore a useless tool, not a crash.
-func buildDomainReg(as *db.AssetStore) map[string]actool.CoreTool {
+func buildDomainReg(as *db.AssetStore, finder agent.FindingSearcher, kb agent.KnowledgeSearcher) map[string]actool.CoreTool {
 	if as == nil {
 		return nil
 	}
 	serverTS := agent.NewToolSet(nil, "")
 	serverTS.SetAssetStore(as, as.Companies())
+	// 任务无关的 agent（auto/pentest/自定义）也能检索历史发现与平台知识库：注入全局检索器。
+	serverTS.SetFindingSearcher(finder)
+	serverTS.SetKnowledgeSearcher(kb)
 	reg := make(map[string]actool.CoreTool)
 	for _, t := range serverTS.AllDomainTools() {
 		reg[t.Name()] = t

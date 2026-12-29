@@ -523,7 +523,8 @@ type ActivityDTO struct {
 	Seq          int64           `json:"seq"`                 // db Activity.ID
 	IntentID     string          `json:"intent_id,omitempty"` // db NodeID
 	Worker       string          `json:"worker"`
-	TS           string          `json:"ts"` // db CreatedAt
+	Lane         string          `json:"lane,omitempty"` // 事件泳道：main / plan:<n> / sub:<role>:<n>
+	TS           string          `json:"ts"`             // db CreatedAt
 	Kind         string          `json:"kind"`
 	Tool         string          `json:"tool,omitempty"`
 	ToolUseID    string          `json:"tool_use_id,omitempty"`
@@ -550,6 +551,7 @@ func activityDTO(a db.Activity) ActivityDTO {
 		Seq:              a.ID,
 		IntentID:         intent,
 		Worker:           a.Worker,
+		Lane:             a.Lane,
 		TS:               rfc3339(a.CreatedAt),
 		Kind:             a.Kind,
 		Tool:             a.Tool,

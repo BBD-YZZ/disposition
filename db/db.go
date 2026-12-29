@@ -258,7 +258,8 @@ var builtinAgents = []builtinAgent{
 		{"WorkerName", "worker 自我标识(可选)", "worker-1", "runtime"},
 	}, false, nil},
 	// Auto:内置「平台操作」agent。不参与渗透编排循环,经对话页驱动,用工具操作平台。
-	{"auto", "Auto", "assistant", "平台操作助手：用工具管理任务(建/看/暂停/给提示)与资产，并可创建/修改 skill、自定义工具、MCP。", nil, false, nil},
+	// 显示名统一用四字中文，和「单兵执行 / 计划执行 / 专家协作」并排时宽度一致。
+	{"auto", "自动调度", "assistant", "平台操作助手：用工具管理任务(建/看/暂停/给提示)与资产，并可创建/修改 skill、自定义工具、MCP。", nil, false, nil},
 	// 渗透测试:内置「独立渗透」agent。经对话页驱动,一人从侦察到收尾走完整条渗透链,自己规划自己执行自己验证。默认开启交互式 shell。
 	{"pentest", "渗透测试", "assistant", "独立渗透 agent：一人从侦察→找攻击面→深入利用→验证→收尾走完整条链，自己规划、自己执行、自己对抗式验证。", nil, true, intp(0)},
 }
@@ -269,7 +270,7 @@ func (d *DB) seedBuiltins() error {
 		var agentID int64
 		err := d.QueryRow(`
 INSERT INTO agents(key, name, description, role, builtin, enabled, interactive_shell, run_seconds)
-VALUES ($1, $2, NULLIF($3,''), $4, true, true, $5, COALESCE($6, 1200))
+VALUES ($1, $2, NULLIF($3,''), $4, true, true, $5, COALESCE($6, 3600))
 ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description
 RETURNING id`, a.key, a.name, a.desc, a.role, a.interactiveShell, a.runSeconds).Scan(&agentID)
 		if err != nil {
@@ -329,8 +330,17 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV3(); err != nil {
 		return fmt.Errorf("seed intercept rules v3: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV4(); err != nil {
+		return fmt.Errorf("seed intercept rules v4: %w", err)
+	}
+	if err := d.seedDefaultInterceptRulesV5(); err != nil {
+		return fmt.Errorf("seed intercept rules v5: %w", err)
+	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
+	}
+	if err := d.migrateLegacyProjectFactLinks(); err != nil {
+		return fmt.Errorf("migrate project fact links: %w", err)
 	}
 	return nil
 }
@@ -671,4 +681,72 @@ WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 		return fmt.Errorf("rule %q: %w", name, err)
 	}
 	return d.SetSetting("intercept_default_rules_v3", "done")
+}
+
+// seedDefaultInterceptRulesV4 adds the ask-level (approval) rules for actions that
+// are legitimate but change state on the target: file writes, interactive shell
+// sends, asset/scope changes. They stay inert until intercept_ask_scope is set to
+// chat or all, so seeding them changes nothing by default. Priority 60 sits below
+// every built-in deny rule (80-100), so destructive commands are still denied
+// instead of prompting.
+func (d *DB) seedDefaultInterceptRulesV4() error {
+	if v, _, _ := d.GetSetting("intercept_default_rules_v4"); v == "done" {
+		return nil
+	}
+	rules := []struct {
+		name    string
+		pattern string
+		message string
+	}{
+		{
+			name:    "[内置] 文件写入与修改需确认",
+			pattern: `^(Write|Edit|MultiEdit)$`,
+			message: "即将写入或修改文件，请确认改动内容与目标路径；这是平台审批要求，不是目标侧防护",
+		},
+		{
+			name:    "[内置] Shell 会话发送需确认",
+			pattern: `^shell_send$`,
+			message: "即将向已建立的 shell 会话发送命令，这会真实在目标上执行，请确认命令内容",
+		},
+		{
+			name:    "[内置] 资产与范围变更需确认",
+			pattern: `^(add_company_scope|add_task_scope|insert_assets|delete_assets_by_host)$`,
+			message: "即将变更资产或测试范围，请确认影响范围与授权边界",
+		},
+	}
+	for _, r := range rules {
+		if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+SELECT $1, true, 60, 'tool_name', 'regex', $2, 'ask', $3, true, 120, 'deny'
+WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
+			r.name, r.pattern, r.message,
+		); err != nil {
+			return fmt.Errorf("rule %q: %w", r.name, err)
+		}
+	}
+	return d.SetSetting("intercept_default_rules_v4", "done")
+}
+
+// govDomainToolPattern 识别政府域名（.gov / .gov.cn / *.gov.* 等），用于工具输入拦截。
+// 采用 Unicode 字母/数字边界，避免把 "governance" 等普通单词误判为政府域名。
+const govDomainToolPattern = `(?i)(?:^|[^\p{L}\p{M}\p{N}_.-])(?:(?:[\p{L}\p{M}\p{N}_*-]+\.)+gov(?:\.[\p{L}\p{M}\p{N}_*-]+)*|gov(?:\.[\p{L}\p{M}\p{N}_*-]+)+|\.gov(?:\.[\p{L}\p{M}\p{N}_*-]+)*)\.?(?:$|[^\p{L}\p{M}\p{N}_.-])`
+
+// seedDefaultInterceptRulesV5 adds the built-in government-domain deny rule.
+// 与工具拦截的候选文本归一化一起使用，可识别 JSON 转义/百分号编码后的政府域名；
+// 规则本身是普通内置规则，可在拦截规则页停用或调整。
+func (d *DB) seedDefaultInterceptRulesV5() error {
+	if v, _, _ := d.GetSetting("intercept_default_rules_v5"); v == "done" {
+		return nil
+	}
+	const name = "[内置] 政府网站保护"
+	if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+SELECT $1, true, 95, 'tool_input', 'regex', $2, 'deny', $3, false, 60, 'deny'
+WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
+		name, govDomainToolPattern,
+		"识别到政府域名目标，禁止对政府网站执行测试或攻击；请检查目标与授权范围，平台管控不等同于目标侧防御",
+	); err != nil {
+		return fmt.Errorf("rule %q: %w", name, err)
+	}
+	return d.SetSetting("intercept_default_rules_v5", "done")
 }

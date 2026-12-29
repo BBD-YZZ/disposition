@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import * as React from "react";
 
@@ -7,7 +7,6 @@ import {
   Bot,
   ChevronDownIcon,
   ChevronRightIcon,
-  ChevronUpIcon,
   ClockIcon,
   ListChecksIcon,
   Loader2Icon,
@@ -19,6 +18,7 @@ import {
   PlusIcon,
   Square,
   Trash2Icon,
+  WorkflowIcon,
   XIcon,
   ZapIcon,
 } from "lucide-react";
@@ -56,15 +56,25 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import { useSideQuestions } from "@/hooks/use-side-questions";
-import { BattleScreen } from "./_components/battle-screen";
 import { mergeActivities } from "@/lib/activity-merge";
 import { api } from "@/lib/api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
 import { fireIgnition } from "@/lib/ignition";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { isBtwCommand } from "@/lib/side-questions";
-import type { Activity, Agent, ChatAttachment, Conversation, LLMProfile, Task } from "@/lib/types";
+import type {
+  Activity,
+  Agent,
+  ChatAttachment,
+  Conversation,
+  ConversationFact,
+  ConversationPlan,
+  ConversationSubAgent,
+  LLMProfile,
+  Task,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 // matchTaskByTitle 用会话标题与任务名做弱匹配：只有唯一命中才认为是同一个事项，
@@ -257,12 +267,11 @@ function Composer({
         />
       )}
 
-      {/* 指令坞：单行输入，左侧两个下拉，右侧动作，整行占满 */}
-      <div className="flex items-end gap-1.5 rounded-lg border border-border/60 bg-background/50 px-2 py-1.5 transition-colors focus-within:border-primary/45">
-        {leftSlot ? <div className="flex shrink-0 items-center gap-1.5 self-center">{leftSlot}</div> : null}
+      {/* 指令坞：上排输入框，下排左侧下拉 + 右侧动作，避免窄屏时下拉被输入框挤掉 */}
+      <div className="rounded-lg border border-border/60 bg-background/50 px-2 py-1.5 transition-colors focus-within:border-primary/45">
         <MentionTextarea
           className={cn(
-            "max-h-24 min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 text-[13px] leading-relaxed shadow-none focus-visible:ring-0",
+            "max-h-24 w-full resize-none border-0 bg-transparent px-1 py-1.5 text-[13px] leading-relaxed shadow-none focus-visible:ring-0",
             compact ? "min-h-8" : "min-h-9",
           )}
           rows={1}
@@ -272,7 +281,13 @@ function Composer({
           onValueChange={onChange}
           onKeyDown={onKeyDown}
         />
-        <div className="flex shrink-0 items-center gap-1 self-center">
+        <div className="mt-1 flex items-center justify-between gap-2">
+          {leftSlot ? (
+            <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">{leftSlot}</div>
+          ) : (
+            <span />
+          )}
+          <div className="flex shrink-0 items-center gap-1">
           {onSchedule && (
             <Button
               size="sm"
@@ -317,7 +332,7 @@ function Composer({
               className="rounded-md"
               onClick={onStop}
               disabled={stopDisabled}
-              title="停止本次运行"
+              title="停止本次运行（含已派发的子 Agent）"
             >
               <Square data-icon="inline-start" className="fill-current" />
               停止
@@ -335,6 +350,7 @@ function Composer({
               发送消息
             </Button>
           )}
+          </div>
         </div>
       </div>
     </div>
@@ -464,6 +480,593 @@ function ModelSelect({
   );
 }
 
+// ModeSelect 是指令坞里的「执行引擎」下拉：单兵执行（现有）或多 Agent 编排（待接入）。
+const AGENT_MODES: { value: "single" | "plan_execute" | "supervisor"; label: string }[] = [
+  { value: "single", label: "单兵执行" },
+  { value: "plan_execute", label: "计划执行" },
+  { value: "supervisor", label: "专家协作" },
+];
+
+function ModeSelect({
+  mode,
+  onChange,
+  disabled,
+}: {
+  mode: "single" | "plan_execute" | "supervisor";
+  onChange: (mode: "single" | "plan_execute" | "supervisor") => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Select
+      value={mode}
+      onValueChange={(value) => onChange(value as "single" | "plan_execute" | "supervisor")}
+      disabled={disabled}
+    >
+      <SelectTrigger
+        size="sm"
+        className="h-7 max-w-[140px] gap-1 rounded-md border-border/50 bg-transparent px-2 text-[12px]"
+        aria-label="选择执行引擎"
+      >
+        <WorkflowIcon className="size-3 shrink-0 text-muted-foreground/60" />
+        <SelectValue placeholder="执行引擎" />
+      </SelectTrigger>
+      <SelectContent align="start">
+        {AGENT_MODES.map((m) => (
+          <SelectItem key={m.value} value={m.value}>
+            {m.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+// PlanPanel 展示 plan_execute 的计划与步骤状态：运行中每 2.5s 轮询，失败可从断点重跑。
+const PLAN_STATUS_TEXT: Record<ConversationPlan["status"], string> = {
+  running: "执行中",
+  completed: "已完成",
+  failed: "失败",
+  stopped: "已停止",
+  interrupted: "已中断",
+};
+
+const PLAN_STEP_TEXT: Record<ConversationPlan["steps"][number]["status"], string> = {
+  pending: "○",
+  running: "◐",
+  completed: "●",
+  failed: "×",
+  skipped: "—",
+  blocked: "!",
+  interrupted: "!",
+};
+
+// 事实黑板：会话级长期记忆。每轮后端会把摘要注入输入，
+// 这里只做「查看 / 手动补充 / 纠错 / 删除」，默认收起，避免挤压消息区。
+const FACT_KIND_OPTIONS = [
+  { value: "fact", label: "事实" },
+  { value: "asset", label: "资产" },
+  { value: "vuln", label: "漏洞" },
+  { value: "exclusion", label: "排除" },
+  { value: "open", label: "未决" },
+] as const;
+
+const FACT_KIND_TEXT: Record<string, string> = {
+  fact: "事实",
+  asset: "资产",
+  vuln: "漏洞",
+  exclusion: "排除项",
+  open: "未决",
+};
+
+function FactPanel({ convId, running }: { convId: number; running: boolean }) {
+  const [facts, setFacts] = React.useState<ConversationFact[] | null>(null);
+  const [open, setOpen] = React.useState(false);
+  const [text, setText] = React.useState("");
+  const [kind, setKind] = React.useState<string>("fact");
+  const [busy, setBusy] = React.useState(false);
+  const [editing, setEditing] = React.useState<{ id: number; text: string } | null>(null);
+
+  const load = React.useCallback(async () => {
+    try {
+      setFacts(await api.conversationFacts(convId));
+    } catch {
+      /* 拉取失败静默：下一轮刷新 */
+    }
+  }, [convId]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+  // 每轮结束刷新：编排收尾会自动追加一条结论。
+  React.useEffect(() => {
+    if (!running) void load();
+  }, [load, running]);
+
+  async function add() {
+    const v = text.trim();
+    if (!v || busy) return;
+    setBusy(true);
+    try {
+      await api.addConversationFact(convId, { kind, text: v });
+      setText("");
+      await load();
+    } catch (e) {
+      toast.error("添加事实失败：" + (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveEdit() {
+    if (!editing || !editing.text.trim()) return;
+    try {
+      await api.updateConversationFact(convId, editing.id, editing.text.trim());
+      setEditing(null);
+      await load();
+    } catch (e) {
+      toast.error("纠正事实失败：" + (e as Error).message);
+    }
+  }
+
+  async function remove(id: number) {
+    try {
+      await api.deleteConversationFact(convId, id);
+      await load();
+    } catch (e) {
+      toast.error("删除事实失败：" + (e as Error).message);
+    }
+  }
+
+  if (!facts) return null;
+
+  return (
+    <div className="mx-4 mb-1 rounded-md border border-border/60 bg-card/30">
+      <div className="flex items-center gap-2 px-2.5 py-1.5">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          aria-expanded={open}
+        >
+          <ChevronRightIcon
+            className={cn("size-3 shrink-0 text-muted-foreground/60 transition-transform", open && "rotate-90")}
+          />
+          <ListChecksIcon className="size-3 shrink-0 text-primary/70" />
+          <span className="truncate text-[12px]">事实黑板 · {facts.length} 条</span>
+        </button>
+        <span className="shrink-0 text-[11px] text-muted-foreground/60">每轮自动注入</span>
+      </div>
+      {open && (
+        <div className="border-t border-border/50 px-2.5 py-1.5">
+          {facts.length === 0 ? (
+            <div className="pb-1 text-[12px] text-muted-foreground/70">暂无记录。把结论/排除项写进来，长会话压缩后也不会跑偏。</div>
+          ) : (
+            <ul className="max-h-32 space-y-1 overflow-y-auto">
+              {facts.map((f) => (
+                <li key={f.id} className="group flex items-start gap-1.5 text-[12px] leading-snug">
+                  <span className="mt-[1px] shrink-0 rounded-sm bg-muted px-1 text-[10px] text-muted-foreground">
+                    {FACT_KIND_TEXT[f.kind] ?? f.kind}
+                  </span>
+                  {editing?.id === f.id ? (
+                    <input
+                      className="min-w-0 flex-1 rounded-sm border border-border/60 bg-background px-1 py-[1px] text-[12px]"
+                      value={editing?.text ?? ""}
+                      onChange={(e) => setEditing({ id: f.id, text: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void saveEdit();
+                        if (e.key === "Escape") setEditing(null);
+                      }}
+                      autoFocus
+                    />
+                  ) : (
+                    <span className="min-w-0 flex-1 break-words text-foreground/85">{f.text}</span>
+                  )}
+                  {f.source === "auto" && (
+                    <span className="mt-[1px] shrink-0 text-[10px] text-muted-foreground/50">自动</span>
+                  )}
+                  {editing?.id === f.id ? (
+                    <button type="button" onClick={saveEdit} className="shrink-0 text-[11px] text-primary">
+                      保存
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setEditing({ id: f.id, text: f.text })}
+                      className="shrink-0 text-muted-foreground/40 opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100"
+                      title="纠正"
+                    >
+                      <PencilIcon className="size-3" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => remove(f.id)}
+                    className="shrink-0 text-muted-foreground/40 opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
+                    title="删除"
+                  >
+                    <Trash2Icon className="size-3" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-1.5 flex items-center gap-1.5">
+            <select
+              className="h-7 shrink-0 rounded-md border border-border/60 bg-background px-1 text-[12px]"
+              value={kind}
+              onChange={(e) => setKind(e.target.value)}
+            >
+              {FACT_KIND_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <input
+              className="h-7 min-w-0 flex-1 rounded-md border border-border/60 bg-background px-2 text-[12px]"
+              placeholder="添加一条事实（回车保存）"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void add();
+              }}
+            />
+            <Button size="sm" variant="secondary" className="h-7 px-2 text-[12px]" disabled={busy || !text.trim()} onClick={add}>
+              添加
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PlanPanel({ convId }: { convId: number }) {
+  const [plan, setPlan] = React.useState<ConversationPlan | null>(null);
+  const [open, setOpen] = React.useState(true);
+  const [retrying, setRetrying] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    try {
+      setPlan(await api.conversationPlan(convId));
+    } catch {
+      /* 轮询失败静默：下一步重试即可 */
+    }
+  }, [convId]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  // 计划在跑时持续轮询，结束后自动停。
+  React.useEffect(() => {
+    if (plan?.status !== "running") return;
+    const timer = setInterval(() => void load(), 2500);
+    return () => clearInterval(timer);
+  }, [load, plan?.status]);
+
+  if (!plan) return null;
+  const done = plan.steps.filter((s) => s.status === "completed").length;
+  const blocked = plan.steps.filter((s) => s.status === "blocked").length;
+  const canRetry =
+    plan.status === "failed" ||
+    plan.status === "stopped" ||
+    plan.status === "interrupted" ||
+    blocked > 0;
+
+  async function retry() {
+    setRetrying(true);
+    try {
+      await api.retryConversationPlan(convId);
+      toast.info("已从失败步骤重跑");
+      void load();
+    } catch (e) {
+      toast.error("重跑失败：" + (e as Error).message);
+    } finally {
+      setRetrying(false);
+    }
+  }
+
+  return (
+    <div className="mx-4 mb-1 rounded-md border border-border/60 bg-card/30">
+      <div className="flex items-center gap-2 px-2.5 py-1.5">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          aria-expanded={open}
+        >
+          <ChevronRightIcon
+            className={cn("size-3 shrink-0 text-muted-foreground/60 transition-transform", open && "rotate-90")}
+          />
+          <WorkflowIcon className="size-3 shrink-0 text-primary/70" />
+          <span className="truncate text-[12px]">
+            执行计划 · {done}/{plan.steps.length}
+            {blocked > 0 && (
+              <span className="ml-1 text-[11px] text-[var(--signal-warn)]">阻塞 {blocked}</span>
+            )}
+            {(plan.max_iterations ?? 0) > 0 && (
+              <span className="ml-1 text-[11px] text-muted-foreground/70">
+                复盘 {plan.iterations ?? 0}/{plan.max_iterations}
+              </span>
+            )}
+          </span>
+          <span className="shrink-0 font-mono text-[11px] tracking-[0.08em] text-muted-foreground/70">
+            {PLAN_STATUS_TEXT[plan.status]}
+          </span>
+          {plan.status === "running" && <Loader2Icon className="size-3 shrink-0 animate-spin text-primary/70" />}
+        </button>
+        {canRetry && (
+          <button
+            type="button"
+            onClick={retry}
+            disabled={retrying}
+            className="shrink-0 rounded border border-border/60 px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+          >
+            {retrying ? "重跑中…" : "重跑未完成步骤"}
+          </button>
+        )}
+      </div>
+      {open && (
+        <ol className="max-h-28 space-y-1 overflow-y-auto border-t border-border/50 px-2.5 py-1.5">
+          {plan.steps.map((st) => (
+            <li key={st.id} className="flex items-start gap-1.5 text-[12px]">
+              <span
+                className={cn(
+                  "w-3 shrink-0 text-center font-mono",
+                  st.status === "completed" && "text-[var(--signal-ok)]",
+                  st.status === "failed" && "text-[var(--signal-bad)]",
+                  st.status === "blocked" && "text-[var(--signal-warn)]",
+                  st.status === "running" && "text-primary",
+                  (st.status === "pending" || st.status === "skipped") && "text-muted-foreground/60",
+                )}
+              >
+                {PLAN_STEP_TEXT[st.status]}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className={cn("break-words", st.status === "completed" && "text-muted-foreground")}>
+                  {st.idx}. {st.title}
+                </span>
+                {st.error && <span className="block break-words text-[11px] text-[var(--signal-bad)]">{st.error}</span>}
+              </span>
+            </li>
+          ))}
+          {plan.error && <li className="break-words text-[11px] text-[var(--signal-bad)]">{plan.error}</li>}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+// SubAgentPanel 展示 supervisor 模式的派发记录（角色/状态/任务），运行中轮询。
+const SUBAGENT_ROLE_LABEL: Record<string, string> = {
+  recon: "侦察",
+  verify: "验证",
+  exploit: "利用",
+  summary: "汇总",
+};
+
+const SUBAGENT_STATUS_TEXT: Record<ConversationSubAgent["status"], string> = {
+  running: "执行中",
+  completed: "已完成",
+  failed: "失败",
+  stopped: "已停止",
+  interrupted: "已中断",
+};
+
+function SubAgentPanel({ convId, running, parallel }: { convId: number; running: boolean; parallel?: boolean }) {
+  const [items, setItems] = React.useState<ConversationSubAgent[]>([]);
+  const [open, setOpen] = React.useState(true);
+  const [retrying, setRetrying] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    try {
+      setItems(await api.conversationSubAgents(convId));
+    } catch {
+      /* 轮询失败静默 */
+    }
+  }, [convId]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const active = running || retrying || items.some((it) => it.status === "running");
+  React.useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => void load(), 2500);
+    return () => clearInterval(timer);
+  }, [active, load]);
+  // 续派受理后短暂轮询；随后由会话 running 状态接管。
+  React.useEffect(() => {
+    if (!retrying) return;
+    const timer = setTimeout(() => setRetrying(false), 8000);
+    return () => clearTimeout(timer);
+  }, [retrying]);
+
+  const retry = React.useCallback(async () => {
+    setRetrying(true);
+    try {
+      await api.retryConversationSubAgents(convId);
+      void load();
+    } catch (err) {
+      setRetrying(false);
+      toast.error(err instanceof Error ? err.message : "续派失败");
+    }
+  }, [convId, load]);
+
+  if (items.length === 0) return null;
+  const done = items.filter((it) => it.status === "completed").length;
+
+  return (
+    <div className="mx-4 mb-1 rounded-md border border-border/60 bg-card/30">
+      <div className="flex w-full items-center gap-1.5 px-2.5 py-1.5">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          aria-expanded={open}
+        >
+          <ChevronRightIcon
+            className={cn("size-3 shrink-0 text-muted-foreground/60 transition-transform", open && "rotate-90")}
+          />
+          <WorkflowIcon className="size-3 shrink-0 text-primary/70" />
+          <span className="truncate text-[12px]">
+            协作派发 · {done}/{items.length}
+          </span>
+          {parallel && (
+            <Badge variant="outline" className="px-1 py-0 text-[11px] font-normal text-muted-foreground">
+              并行
+            </Badge>
+          )}
+          {active && <Loader2Icon className="size-3 shrink-0 animate-spin text-primary/70" />}
+        </button>
+        {!active && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-5 shrink-0 px-1.5 text-[11px]"
+            onClick={() => void retry()}
+            title="从最近一轮派发断点继续：已完成子任务不重跑"
+          >
+            续派
+          </Button>
+        )}
+      </div>
+      {open && (
+        <ol className="max-h-28 space-y-1 overflow-y-auto border-t border-border/50 px-2.5 py-1.5">
+          {items.map((it, i) => (
+            <li key={it.id} className="flex items-start gap-1.5 text-[12px]">
+              <span
+                className={cn(
+                  "w-3 shrink-0 text-center font-mono",
+                  it.status === "completed" && "text-[var(--signal-ok)]",
+                  it.status === "failed" && "text-[var(--signal-bad)]",
+                  it.status === "running" && "text-primary",
+                  it.status === "stopped" && "text-muted-foreground/60",
+                )}
+              >
+                {it.status === "running" ? "◐" : it.status === "completed" ? "●" : it.status === "failed" ? "×" : "—"}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="text-muted-foreground">
+                  #{i + 1} {SUBAGENT_ROLE_LABEL[it.role] ?? it.role} · {SUBAGENT_STATUS_TEXT[it.status] ?? it.status}
+                  {it.turn_seq > 0 ? ` · 第${it.turn_seq}轮` : ""}
+                </span>
+                <span className="block break-words">{it.task}</span>
+                {it.error && <span className="block break-words text-[11px] text-[var(--signal-bad)]">{it.error}</span>}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+// laneOf 返回一条事件所属泳道；历史数据没有 lane 列值时按 worker 前缀兜底。
+function laneOf(a: Activity): string {
+  if (a.lane) return a.lane;
+  if (a.worker.startsWith("plan:") || a.worker.startsWith("sub:")) return a.worker;
+  return "main";
+}
+
+type LaneSegment = { lane: string; items: Activity[] };
+
+// laneSegments 把消息流按泳道切成连续段：主线程段直接渲染，编排子任务段折叠成一行。
+function laneSegments(items: Activity[]): LaneSegment[] {
+  const out: LaneSegment[] = [];
+  for (const a of items) {
+    const lane = laneOf(a);
+    const last = out[out.length - 1];
+    if (last && last.lane === lane) last.items.push(a);
+    else out.push({ lane, items: [a] });
+  }
+  return out;
+}
+
+// laneTitle 给折叠条一个人话标签：计划步骤 2 / 侦察 #1 / 验证 #2。
+function laneTitle(lane: string): string {
+  if (lane === "plan:replanner") return "计划复盘";
+  if (lane.startsWith("plan:")) return `计划步骤 ${lane.slice("plan:".length)}`;
+  const m = /^sub:([^:]+):(\d+)$/.exec(lane);
+  if (m) return `${(SUBAGENT_ROLE_LABEL as Record<string, string>)[m[1]] ?? m[1]} #${m[2]}`;
+  return lane;
+}
+
+const LANE_OPEN_KEY = "disposition.chat.lane-open";
+function loadLaneOpen(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(LANE_OPEN_KEY);
+    const obj = raw ? (JSON.parse(raw) as unknown) : null;
+    return obj && typeof obj === "object" ? (obj as Record<string, boolean>) : {};
+  } catch (e) {
+    console.warn("读取泳道折叠状态失败", e);
+    return {};
+  }
+}
+function saveLaneOpen(key: string, open: boolean) {
+  try {
+    const map = loadLaneOpen();
+    if (open) map[key] = true;
+    else delete map[key];
+    localStorage.setItem(LANE_OPEN_KEY, JSON.stringify(map));
+  } catch (e) {
+    console.warn("保存泳道折叠状态失败", e);
+  }
+}
+
+// LaneFold 折叠展示某个编排泳道的事件：默认收起，只留一行摘要 + 步数，展开后复用 Transcript。
+// 展开状态按会话 + 泳道持久化到 localStorage，刷新后保持。
+function LaneFold({
+  convId,
+  lane,
+  items,
+  fetchDetail,
+}: {
+  convId?: number;
+  lane: string;
+  items: Activity[];
+  fetchDetail?: (seq: number) => Promise<string>;
+}) {
+  const openKey = convId ? `${convId}:${lane}` : "";
+  const [open, setOpen] = React.useState(() => (openKey ? !!loadLaneOpen()[openKey] : false));
+  const errors = items.filter((a) => a.is_error).length;
+  return (
+    <div className="my-1 ml-1 border-l-2 border-border/40 pl-2">
+      <button
+        type="button"
+        onClick={() =>
+          setOpen((v) => {
+            const next = !v;
+            if (openKey) saveLaneOpen(openKey, next);
+            return next;
+          })
+        }
+        aria-expanded={open}
+        className="flex w-full items-center gap-1.5 py-0.5 text-left text-[12px] text-muted-foreground hover:text-foreground"
+      >
+        <ChevronRightIcon
+          className={cn("size-3 shrink-0 text-muted-foreground/60 transition-transform", open && "rotate-90")}
+        />
+        <WorkflowIcon className="size-3 shrink-0 text-primary/60" />
+        <span className="truncate">
+          {laneTitle(lane)} · {items.length} 步
+        </span>
+        {errors > 0 && (
+          <span className="shrink-0 font-mono text-[11px] text-[var(--signal-bad)]">{errors} 个错误</span>
+        )}
+      </button>
+      {open && (
+        <div className="min-w-0 pl-1">
+          <Transcript activity={items} chat fetchDetail={fetchDetail} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 // DraftChat is the default right-pane view: a fresh chat (agent picker in the
 // header, centered empty state, composer) with NO conversation created yet. The
 // conversation is created lazily on the first send (ChatGPT-style), then the
@@ -480,6 +1083,7 @@ function DraftChat({
   collapsed?: boolean;
 }) {
   const [agentKey, setAgentKey] = React.useState("");
+  const [mode, setMode] = React.useState<"single" | "plan_execute" | "supervisor">("single");
   const [llmProfileId, setLlmProfileId] = React.useState<number | null>(null);
   const [input, setInput] = React.useState("");
   const [sending, setSending] = React.useState(false);
@@ -499,9 +1103,16 @@ function DraftChat({
     if (!msg || !agentKey || sending) return;
     setSending(true);
     try {
-      const c = await api.createConversation(agentKey, "", llmProfileId);
+      const c = await api.createConversation(agentKey, "", llmProfileId, mode);
       await api.sendConversationMessage(c.id, msg);
       fireIgnition({ subtitle: "TARGET ACQUIRED · 对话任务已下发" });
+      // 编排模式已真实接入（plan_execute → 规划/顺序执行/汇总，supervisor → 主管派发子角色），
+      // 这里只做轻提示，不再谎称「尚未接入」。
+      if (mode === "plan_execute") {
+        toast.info("已启动计划执行：规划 → 顺序执行 → 汇总");
+      } else if (mode === "supervisor") {
+        toast.info("已启动专家协作：主管决定 → 派发子角色");
+      }
       onStarted(c);
     } catch (e) {
       toast.error("发送失败：" + (e as Error).message);
@@ -518,7 +1129,7 @@ function DraftChat({
     if (files.length === 0 || !agentKey || uploading || sending) return;
     setUploading(true);
     try {
-      const c = await api.createConversation(agentKey, "", llmProfileId);
+      const c = await api.createConversation(agentKey, "", llmProfileId, mode);
       const r = await api.chatUpload("session", `conv-${c.id}`, files);
       onStarted(c, { input, attachments: r.attachments });
     } catch (e) {
@@ -527,34 +1138,38 @@ function DraftChat({
     }
   }
 
-  const agentPicker = (
-    <Select value={agentKey} onValueChange={setAgentKey}>
-      <SelectTrigger
-        size="sm"
-        className="h-7 w-[124px] gap-1 rounded-md border-border/50 bg-transparent px-2 text-[12px]"
-        aria-label="选择智能体"
-      >
-        <Bot className="size-3 shrink-0 text-muted-foreground/60" />
-        <SelectValue placeholder="选择智能体…" />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectGroup>
-          {agents.map((a) => (
-            <SelectItem key={a.key} value={a.key}>
-              <span className="flex items-center gap-2">
-                <Bot className="size-3.5" />
-                {a.name}
-                {!a.builtin && (
-                  <Badge variant="outline" className="px-1 py-0 text-[12px]">
-                    自定义
-                  </Badge>
-                )}
-              </span>
-            </SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
+  // 执行方式与「单兵智能体」拆成两个下拉，与已有会话里的 ModeSelect 保持一致：
+  // 执行方式固定三项（单兵执行 / 计划执行 / 专家协作），单兵时才需要选具体智能体。
+  const execPicker = (
+    <>
+      <ModeSelect mode={mode} onChange={setMode} disabled={sending || uploading} />
+      {mode === "single" && (
+        <Select value={agentKey} onValueChange={setAgentKey}>
+          <SelectTrigger
+            size="sm"
+            className="h-7 w-[148px] gap-1 rounded-md border-border/50 bg-transparent px-2 text-[12px]"
+            aria-label="选择智能体"
+          >
+            <Bot className="size-3 shrink-0 text-muted-foreground/60" />
+            <SelectValue placeholder="选择智能体…" />
+          </SelectTrigger>
+          <SelectContent>
+            {agents.map((a) => (
+              <SelectItem key={a.key} value={a.key}>
+                <span className="flex items-center gap-2">
+                  {a.name}
+                  {!a.builtin && (
+                    <Badge variant="outline" className="px-1 py-0 text-[12px]">
+                      自定义
+                    </Badge>
+                  )}
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </>
   );
 
   return (
@@ -585,7 +1200,7 @@ function DraftChat({
         compact={collapsed}
         leftSlot={
           <>
-            {agentPicker}
+            {execPicker}
             <ModelSelect
               profiles={profiles}
               selected={llmProfileId}
@@ -650,6 +1265,39 @@ function ChatView({
       onConvUpdated();
     } catch (e) {
       toast.error("切换 LLM 失败：" + (e as Error).message);
+    }
+  }
+
+  // 执行引擎切换：single 走现有单循环；plan_execute/supervisor 由服务端编排器接管。
+  async function changeMode(mode: "single" | "plan_execute" | "supervisor") {
+    if (mode === (conv.mode ?? "single")) return;
+    try {
+      await api.updateConversation(conv.id, { mode });
+      onConvUpdated();
+    } catch (e) {
+      toast.error("切换执行引擎失败：" + (e as Error).message);
+    }
+  }
+
+  // 并行派发开关：仅专家协作生效，默认关闭；开启后主管一轮可并发派发多个无依赖子任务。
+  async function toggleParallel(next: boolean) {
+    try {
+      await api.updateConversation(conv.id, { parallel_subagents: next });
+      onConvUpdated();
+      toast.info(next ? "已开启并行派发：一轮最多 3 个子任务同时执行，成本更高" : "已关闭并行派发");
+    } catch (e) {
+      toast.error("切换并行派发失败：" + (e as Error).message);
+    }
+  }
+
+  // 从零上下文开关：仅专家协作生效；开启后忽略该目标历史项目工作区/项目事实与历史任务漏洞，使用独立工作区。
+  async function toggleFresh(next: boolean) {
+    try {
+      await api.updateConversation(conv.id, { fresh_context: next });
+      onConvUpdated();
+      toast.info(next ? "已开启从零模式：忽略历史项目产物与历史任务漏洞，使用独立工作区" : "已关闭从零模式");
+    } catch (e) {
+      toast.error("切换从零模式失败：" + (e as Error).message);
     }
   }
 
@@ -820,11 +1468,12 @@ function ChatView({
       lcr = 0;
     let turns = 0; // agent 循环轮次 = 模型调用次数（每次一条 kind='usage'）
     for (const a of messages) {
-      if (a.kind === "result") {
+      // decision_usage：规划/复盘/主管决定等决策调用的 token，计入会话总量但不打断当前实时 usage。
+      if (a.kind === "result" || a.kind === "decision_usage") {
         i += a.input_tokens ?? 0;
         o += a.output_tokens ?? 0;
         cr += a.cache_read_tokens ?? 0;
-        li = lo = lcr = 0;
+        if (a.kind === "result") li = lo = lcr = 0;
       } else if (a.kind === "usage") {
         turns += 1;
         li = a.input_tokens ?? 0;
@@ -945,7 +1594,7 @@ function ChatView({
       <ScrollArea
         type="auto"
         className={cn(
-          "min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!",
+          "min-h-[160px] min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!",
           collapsed && "hidden",
         )}
       >
@@ -977,19 +1626,44 @@ function ChatView({
                   "[&_time]:font-mono [&_time]:text-[12px] [&_time]:tracking-[0.08em]",
                 )}
               >
-                <Transcript
-                  activity={messages}
-                  live={running}
-                  chat
-                  fetchDetail={fetchDetail}
-                  focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
-                />
+                {laneSegments(messages).map((seg, i, all) => {
+                  const isLast = i === all.length - 1;
+                  if (seg.lane !== "main") {
+                    return (
+                      <LaneFold
+                        key={`lane-${conv.id}-${seg.lane}-${seg.items[0].seq}`}
+                        convId={conv.id}
+                        lane={seg.lane}
+                        items={seg.items}
+                        fetchDetail={fetchDetail}
+                      />
+                    );
+                  }
+                  return (
+                    <Transcript
+                      key={`main-${seg.items[0].seq}`}
+                      activity={seg.items}
+                      live={running && isLast}
+                      chat
+                      fetchDetail={fetchDetail}
+                      focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
+                    />
+                  );
+                })}
               </div>
             </>
           )}
         </div>
       </ScrollArea>
 
+      {/* 编排卡片（计划 / 协作派发）合并成一条可滚动区域，避免把消息区挤压到不可见。 */}
+      <div className="flex max-h-[26vh] min-h-0 shrink-0 flex-col gap-1 overflow-y-auto">
+        <FactPanel convId={conv.id} running={running} />
+        <PlanPanel convId={conv.id} />
+        {conv.mode === "supervisor" && (
+          <SubAgentPanel convId={conv.id} running={running} parallel={!!conv.parallel_subagents} />
+        )}
+      </div>
       {windowDialog.dialog}
       <Composer
         value={input}
@@ -1000,6 +1674,41 @@ function ChatView({
         compact={collapsed}
         leftSlot={
           <>
+            <ModeSelect
+              mode={conv.mode ?? "single"}
+              onChange={changeMode}
+              disabled={running || sending}
+            />
+            {conv.mode === "supervisor" && (
+              <>
+                <label
+                  className="flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border/50 px-2 text-[12px] text-muted-foreground"
+                  title="开启后主管一轮可同时派发多个互不依赖的子任务（最多 3 个），成本更高"
+                >
+                  <Switch
+                    size="sm"
+                    checked={!!conv.parallel_subagents}
+                    onCheckedChange={toggleParallel}
+                    disabled={running || sending}
+                    aria-label="并行派发"
+                  />
+                  并行
+                </label>
+                <label
+                  className="flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border/50 px-2 text-[12px] text-muted-foreground"
+                  title="开启后忽略该目标历史项目工作区与项目事实、禁用跨任务历史漏洞读取并分配独立工作区，只基于本轮侦察与验证输出；适合首次基线或复测"
+                >
+                  <Switch
+                    size="sm"
+                    checked={!!conv.fresh_context}
+                    onCheckedChange={toggleFresh}
+                    disabled={running || sending}
+                    aria-label="从零模式"
+                  />
+                  从零
+                </label>
+              </>
+            )}
             <ModelSelect
               profiles={profiles}
               selected={currentProfileId}
@@ -1386,9 +2095,6 @@ export default function ChatPage() {
   const [pendingByConv, setPendingByConv] = React.useState<
     Record<number, { input?: string; attachments?: ChatAttachment[] }>
   >({});
-  // 对话坞收起：只留单行指令输入，把纵向空间全部让给作战大屏。
-  const [dockCollapsed, setDockCollapsed] = React.useState(false);
-
   const conversationListSeq = React.useRef(0);
   const reloadConvs = React.useCallback(async () => {
     const seq = ++conversationListSeq.current;
@@ -1673,90 +2379,21 @@ export default function ChatPage() {
   );
   const cancelRename = React.useCallback(() => setRenamingId(null), []);
 
-  /* ---- 大屏 / 对话坞 高度：可拖拽分隔条 + 本地记忆 ---- */
-  const splitRef = React.useRef<HTMLDivElement | null>(null);
-  const [battleH, setBattleH] = React.useState<number | null>(null);
-
-  React.useEffect(() => {
-    const raw = window.localStorage.getItem("disposition.chat.battleH");
-    const n = raw ? Number(raw) : Number.NaN;
-    if (Number.isFinite(n) && n >= 200) setBattleH(n);
-  }, []);
-
-  const startSplitDrag = React.useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
-    const wrap = splitRef.current;
-    if (!wrap) return;
-    event.preventDefault();
-    const rect = wrap.getBoundingClientRect();
-    const battleEl = wrap.firstElementChild as HTMLElement | null;
-    // 用「起点高度 + 指针位移」的增量方式，避免指针一落下就跳变、往下拖不动。
-    const startY = event.clientY;
-    const startH = battleEl ? battleEl.getBoundingClientRect().height : rect.height * 0.7;
-    const minH = 200;
-    const maxH = Math.max(minH, rect.height - 140);
-    const prevCursor = document.body.style.cursor;
-    const prevSelect = document.body.style.userSelect;
-    document.body.style.cursor = "row-resize";
-    document.body.style.userSelect = "none";
-    const move = (ev: PointerEvent) => {
-      const next = Math.min(Math.max(startH + (ev.clientY - startY), minH), maxH);
-      setBattleH(Math.round(next));
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
-      document.body.style.cursor = prevCursor;
-      document.body.style.userSelect = prevSelect;
-      setBattleH((cur) => {
-        if (cur) window.localStorage.setItem("disposition.chat.battleH", String(cur));
-        return cur;
-      });
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
-  }, []);
-
-  const resetSplit = React.useCallback(() => {
-    window.localStorage.removeItem("disposition.chat.battleH");
-    setBattleH(null);
-  }, []);
-
-  // 视口变小时把已记忆的高度收回来，保证对话坞至少留 220px。
-  React.useEffect(() => {
-    if (battleH === null) return;
-    const onResize = () => {
-      const wrap = splitRef.current;
-      if (!wrap) return;
-      const max = Math.max(200, wrap.getBoundingClientRect().height - 140);
-      setBattleH((cur) => (cur !== null && cur > max ? Math.round(max) : cur));
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [battleH]);
-
-  /* ---- 大屏任务 ↔ 左侧会话 联动（后端 tasks.conversation_id） ---- */
-  const [battleTask, setBattleTask] = React.useState("auto");
+  /* ---- 会话 ↔ 任务绑定：计划执行 / 专家协作的产出写入绑定任务（tasks.conversation_id） ---- */
   const [taskList, setTaskList] = React.useState<Task[]>([]);
   const [boundTaskId, setBoundTaskId] = React.useState<string | null>(null);
-  // 用户手动选「跟随运行任务」后，该会话不再被标题匹配强行覆盖。
-  const autoSuppressedRef = React.useRef<string | null>(null);
-  const taskListRef = React.useRef<Task[]>([]);
 
-  // 任务列表只用来做标题匹配与展示，id 序列不变就不触发重渲染。
-  const handleTasksLoaded = React.useCallback((list: Task[]) => {
-    taskListRef.current = list;
-    setTaskList((prev) =>
-      prev.map((item) => item.id).join(",") === list.map((item) => item.id).join(",") ? prev : list,
-    );
+  React.useEffect(() => {
+    void api
+      .tasks()
+      .then((listed) => setTaskList(listed.tasks))
+      .catch(() => undefined);
   }, []);
 
-  // 切换会话：读后端绑定 → 标题唯一匹配 → 跟随运行任务。
+  // 切换会话：只读后端的绑定关系，不再按标题猜任务（大屏已独立成页）。
   React.useEffect(() => {
     if (!selectedId) {
       setBoundTaskId(null);
-      setBattleTask("auto");
       return;
     }
     let cancelled = false;
@@ -1764,48 +2401,33 @@ export default function ChatPage() {
       .conversationTask(selectedId)
       .catch(() => null)
       .then((taskId) => {
-        if (cancelled) return;
-        setBoundTaskId(taskId);
-        if (taskId) {
-          autoSuppressedRef.current = null;
-          setBattleTask(taskId);
-          return;
-        }
-        if (autoSuppressedRef.current === String(selectedId)) return;
-        const title = convs.find((item) => item.id === selectedId)?.title ?? "";
-        setBattleTask(matchTaskByTitle(taskListRef.current, title) ?? "auto");
+        if (!cancelled) setBoundTaskId(taskId);
       });
     return () => {
       cancelled = true;
     };
-  }, [selectedId, convs]);
+  }, [selectedId]);
 
-  // 大屏切任务：写回后端绑定（选「跟随运行任务」则解绑），失败时提示并回滚到后端值。
-  const handleBattleTask = React.useCallback(
+  // 绑定/解绑：写回后端，失败时提示并回滚到后端值。
+  const handleBindTask = React.useCallback(
     (next: string) => {
-      setBattleTask(next);
       if (!selectedId) return;
-      autoSuppressedRef.current = next === "auto" ? String(selectedId) : null;
-      setBoundTaskId(next === "auto" ? null : next);
+      const target = next || null;
+      setBoundTaskId(target);
       void api
-        .bindConversationTask(selectedId, next === "auto" ? null : next)
-        .then((taskId) => {
-          setBoundTaskId(taskId);
-          if (taskId !== (next === "auto" ? null : next)) setBattleTask(taskId ?? "auto");
-        })
+        .bindConversationTask(selectedId, target)
+        .then((taskId) => setBoundTaskId(taskId))
         .catch((error: unknown) => {
           toast.error(`绑定任务失败：${error instanceof Error ? error.message : String(error)}`);
           void api
             .conversationTask(selectedId)
-            .then((taskId) => {
-              setBoundTaskId(taskId);
-              setBattleTask(taskId ?? "auto");
-            })
+            .then((taskId) => setBoundTaskId(taskId))
             .catch(() => undefined);
         });
     },
     [selectedId],
   );
+  const orchestration = selected?.mode === "plan_execute" || selected?.mode === "supervisor";
 
   return (
     <div className="flex max-h-[calc(100svh-88px)] h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
@@ -1813,7 +2435,7 @@ export default function ChatPage() {
         index="19"
         channel="CHAT / CONSOLE"
         title="智能对话"
-        subtitle="作战大屏 · 实时事件流 · 指令下发"
+        subtitle="实时事件流 · 指令下发 · 会话编排"
         meta={
           <>
             <Signal
@@ -1828,84 +2450,54 @@ export default function ChatPage() {
               {activeProfile ? `${activeProfile.format} · ${activeProfile.model}` : "未配置模型"}
             </span>
             <span className="tech text-[12px] text-muted-foreground tabular-nums">共 {convs.length} 会话</span>
+            {orchestration && selected ? (
+              <label
+                className="tech inline-flex items-center gap-1.5 text-[12px] text-muted-foreground"
+                title="绑定后，本会话的漏洞 / 资产 / 事实会写入该任务"
+              >
+                任务绑定
+                <select
+                  value={boundTaskId ?? ""}
+                  onChange={(event) => handleBindTask(event.target.value)}
+                  className="max-w-[180px] cursor-pointer truncate bg-transparent text-[12px] text-foreground outline-none"
+                >
+                  <option value="">未绑定</option>
+                  {taskList.map((task) => (
+                    <option key={task.id} value={task.id}>
+                      {task.name || task.description || task.goal || task.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
           </>
         }
       />
 
-      <div ref={splitRef} className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-hidden">
-      <BattleScreen
-        className={cn("min-h-[200px]", dockCollapsed ? "flex-1" : battleH === null ? "flex-[3]" : "")}
-        style={!dockCollapsed && battleH !== null ? { height: battleH, flex: "0 0 auto" } : undefined}
-        taskId={battleTask}
-        onTaskChange={handleBattleTask}
-        onTasksLoaded={handleTasksLoaded}
-      />
-
-      {dockCollapsed ? null : (
-        <button
-          type="button"
-          aria-label="拖拽调整大屏与对话坞高度，双击恢复默认"
-          title="拖拽调整高度 · 双击恢复默认"
-          onPointerDown={startSplitDrag}
-          onDoubleClick={resetSplit}
-          className="group flex h-3 shrink-0 touch-none cursor-row-resize items-center justify-center"
-        >
-          <span className="h-[3px] w-20 rounded-full bg-border transition-all group-hover:h-[5px] group-hover:w-28 group-hover:bg-primary/70 group-active:bg-primary" />
-        </button>
-      )}
-
-      <section
-        className={cn(
-          "flex min-w-0 flex-col overflow-hidden rounded-xl border border-border/60 bg-card/30",
-          dockCollapsed
-            ? "shrink-0"
-            : battleH === null
-              ? "min-h-[264px] flex-[1]"
-              : "min-h-[120px] flex-[1]",
-        )}
-      >
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/60 bg-card/30">
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3 py-1">
           <div className="flex min-w-0 items-baseline gap-2">
-            <span className="shrink-0 font-semibold text-[12.5px]">{dockCollapsed ? "指令坞" : "会话索引"}</span>
-            {dockCollapsed ? null : (
-              <>
-                <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">{convs.length} 个</span>
-                {selected ? (
-                  <span className="min-w-0 truncate text-[12px] text-muted-foreground">
-                    · {selected.title || "新对话"}
-                  </span>
-                ) : null}
-                {battleTask !== "auto" ? (
-                  <span
-                    className="min-w-0 truncate text-[12px] text-cyan-600 dark:text-cyan-400/90"
-                    title={boundTaskId ? "已保存到后端的会话↔任务绑定" : "按会话标题自动匹配的任务（未保存绑定）"}
-                  >
-                    · 联动 {taskList.find((item) => item.id === battleTask)?.name || battleTask}
-                  </span>
-                ) : null}
-              </>
-            )}
+            <span className="shrink-0 font-semibold text-[12.5px]">会话索引</span>
+            <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">{convs.length} 个</span>
+            {selected ? (
+              <span className="min-w-0 truncate text-[12px] text-muted-foreground">
+                · {selected.title || "新对话"}
+              </span>
+            ) : null}
+            {boundTaskId ? (
+              <span
+                className="min-w-0 truncate text-[12px] text-cyan-600 dark:text-cyan-400/90"
+                title="已保存到后端的会话↔任务绑定"
+              >
+                · 已绑定 {taskList.find((item) => item.id === boundTaskId)?.name || boundTaskId}
+              </span>
+            ) : null}
           </div>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-6 shrink-0 rounded-md px-2 text-[12px] text-muted-foreground"
-            onClick={() => setDockCollapsed((v) => !v)}
-            title={dockCollapsed ? "展开对话区" : "收起为单行输入"}
-          >
-            {dockCollapsed ? <ChevronUpIcon data-icon="inline-start" /> : <ChevronDownIcon data-icon="inline-start" />}
-            {dockCollapsed ? "展开对话" : "收起对话"}
-          </Button>
         </div>
 
-        <div className={cn("flex min-h-0 min-w-0 flex-1 gap-4 p-2", dockCollapsed && "p-0")}>
+        <div className="flex min-h-0 min-w-0 flex-1 gap-4 p-2">
           {/* left: conversation index */}
-          <aside
-            className={cn(
-              "flex min-h-0 min-w-0 flex-col lg:w-[200px] lg:shrink-0 lg:border-border/40 lg:border-r lg:pr-3",
-              dockCollapsed && "hidden",
-            )}
-          >
+          <aside className="flex min-h-0 min-w-0 flex-col lg:w-[200px] lg:shrink-0 lg:border-border/40 lg:border-r lg:pr-3">
             <Toolbar className="flex-col items-stretch gap-1.5 pb-1.5">
             <div className="grid grid-cols-2 gap-1.5">
             <Button
@@ -2079,7 +2671,6 @@ export default function ChatPage() {
               initial={pendingByConv[selected.id]}
               onTitleMaybeChanged={reloadConvs}
               onConvUpdated={reloadConvs}
-              collapsed={dockCollapsed}
             />
           ) : sourceRequested ? (
             <div role="status" className="p-6 text-[12.5px] text-muted-foreground">
@@ -2089,7 +2680,6 @@ export default function ChatPage() {
             <DraftChat
               agents={chatAgents}
               profiles={profiles}
-              collapsed={dockCollapsed}
               onStarted={(c, pending) => {
                 if (agentFilter !== null && agentFilter !== c.agent_key) changeAgentFilter(null);
                 // Insert the new conversation immediately so `selected` resolves to
@@ -2110,7 +2700,6 @@ export default function ChatPage() {
         </section>
         </div>
       </section>
-      </div>
 
       <AlertDialog open={bulkDeleteOpen} onOpenChange={setBulkDeleteOpen}>
         <AlertDialogContent>

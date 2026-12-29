@@ -88,6 +88,7 @@ type Activity struct {
 	ID        int64           `json:"id"`
 	NodeID    *int64          `json:"node_id,omitempty"`
 	Worker    string          `json:"worker,omitempty"`
+	Lane      string          `json:"lane,omitempty"` // 事件泳道：main / plan:<n> / sub:<role>:<n>
 	Kind      string          `json:"kind,omitempty"`
 	Tool      string          `json:"tool,omitempty"`
 	ToolUseID string          `json:"tool_use_id,omitempty"`
@@ -1170,6 +1171,15 @@ WHERE exploration_id=$1 AND kind='intent' AND state IN ('open','running'))`, s.e
 	return exists, err
 }
 
+// CountActiveIntents 返回仍处于 open/running 的意图数量。
+// 目标全部达成后的收尾排空用它判断是否还有未完成意图。
+func (s *ExplorationStore) CountActiveIntents() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM exploration_nodes
+WHERE exploration_id=$1 AND kind='intent' AND state IN ('open','running')`, s.expID).Scan(&n)
+	return n, err
+}
+
 // HasOpenGoal reports whether this exploration still has any goal in state 'open'.
 // false ⇒ 所有目标已 met/abandoned（或本任务无目标）⇒ 进入 goalless（人工直投）分支：
 // planner 停跑，任务是否结束改由 frontier 是否抽干决定。met 与 abandoned 都算"已了结"。
@@ -1708,6 +1718,85 @@ func (s *ExplorationStore) ActivityMaxID() (int64, error) {
 		return 0, err
 	}
 	return max.Int64, nil
+}
+
+// ActivityWorkerStat 汇总单个执行方（planner/mainagent/work#N/system 等）的活动量，
+// 供作战大屏展示真实执行方工作量与样本。
+type ActivityWorkerStat struct {
+	Worker           string
+	Count            int
+	Tools            int
+	Errors           int
+	LastAt           time.Time
+	InputTokens      int
+	OutputTokens     int
+	CacheReadTokens  int
+	CacheWriteTokens int
+	Samples          []Activity
+}
+
+// ActivityWorkerStats 按执行方聚合任务探索流活动，并返回每个执行方最近 samplesPerWorker 条样本。
+func (s *ExplorationStore) ActivityWorkerStats(samplesPerWorker int) ([]ActivityWorkerStat, int, error) {
+	rows, err := s.db.Query(`SELECT COALESCE(worker,''), COUNT(*),
+       COUNT(*) FILTER (WHERE kind='tool_use'),
+       COUNT(*) FILTER (WHERE is_error),
+       COALESCE(MAX(created_at), now()),
+       COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
+       COALESCE(SUM(cache_read_tokens),0), COALESCE(SUM(cache_write_tokens),0)
+FROM activity WHERE exploration_id=$1
+GROUP BY 1 ORDER BY 2 DESC`, s.expID)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []ActivityWorkerStat{}
+	index := map[string]int{}
+	total := 0
+	for rows.Next() {
+		var w ActivityWorkerStat
+		var in, outp, cr, cw int64
+		if err := rows.Scan(&w.Worker, &w.Count, &w.Tools, &w.Errors, &w.LastAt, &in, &outp, &cr, &cw); err != nil {
+			return nil, 0, err
+		}
+		if strings.TrimSpace(w.Worker) == "" {
+			w.Worker = "system"
+		}
+		w.InputTokens, w.OutputTokens, w.CacheReadTokens, w.CacheWriteTokens = int(in), int(outp), int(cr), int(cw)
+		index[w.Worker] = len(out)
+		out = append(out, w)
+		total += w.Count
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if samplesPerWorker <= 0 || len(out) == 0 {
+		return out, total, nil
+	}
+	// 每个执行方取最近 samplesPerWorker 条非 usage 活动作为大屏卡片样本。
+	srows, err := s.db.Query(`SELECT id, node_id, COALESCE(worker,''), COALESCE(kind,''), COALESCE(tool,''),
+       COALESCE(tool_use_id,''), is_error, COALESCE(summary,''), created_at, main_seg
+FROM (
+  SELECT id, node_id, worker, kind, tool, tool_use_id, is_error, summary, created_at, main_seg,
+         ROW_NUMBER() OVER (PARTITION BY COALESCE(worker,'') ORDER BY id DESC) AS rn
+  FROM activity WHERE exploration_id=$1 AND kind NOT IN ('usage')
+) t WHERE rn <= $2 ORDER BY id DESC LIMIT $3`, s.expID, samplesPerWorker, samplesPerWorker*max(len(out), 1))
+	if err != nil {
+		return out, total, nil // 样本可选：聚合统计仍可用
+	}
+	defer srows.Close()
+	for srows.Next() {
+		var a Activity
+		if err := srows.Scan(&a.ID, &a.NodeID, &a.Worker, &a.Kind, &a.Tool, &a.ToolUseID, &a.IsError, &a.Summary, &a.CreatedAt, &a.MainSeg); err != nil {
+			return out, total, nil
+		}
+		if strings.TrimSpace(a.Worker) == "" {
+			a.Worker = "system"
+		}
+		if i, ok := index[a.Worker]; ok && len(out[i].Samples) < samplesPerWorker {
+			out[i].Samples = append(out[i].Samples, a)
+		}
+	}
+	return out, total, nil
 }
 
 // MainSession is one resettable main-agent conversation segment of a task. Segment 0

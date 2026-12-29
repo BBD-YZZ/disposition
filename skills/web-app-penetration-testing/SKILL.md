@@ -1,6 +1,8 @@
 ---
 name: web-app-penetration-testing
 description: 对已授权的 Web 应用或网站执行有范围限制的主动安全测试，检查访问控制、身份验证、注入、XSS、SSRF 和业务流程，并按 Disposition 证据规则记录结果。用户要求测试自己的 Web 应用、站点或 staging 环境时使用。
+tags:
+  cwe: [CWE-22, CWE-78, CWE-79, CWE-89, CWE-94, CWE-284, CWE-287, CWE-306, CWE-352, CWE-434, CWE-502, CWE-601, CWE-611, CWE-639, CWE-798, CWE-862, CWE-918]
 license: Apache-2.0
 metadata:
   author: usestrix

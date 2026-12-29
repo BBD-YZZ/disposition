@@ -658,6 +658,8 @@ export type ActivityKind =
   | "intent" // LLM-generated exploration objective leading a worker session (UI-synthesized)
   | "round" // planner round boundary marker (engine-emitted)
   | "usage" // live cumulative token usage (per model turn); not rendered
+  | "decision_usage" // orchestration decision-call token usage; not rendered
+  | "finalization" // orchestration finalization gate audit; not rendered
   | "llm_switch" // automatic/manual task-level LLM switch
   | "llm_failover" // task-level provider switch / chain exhaustion audit event
   | "intercept_request"; // user-approval request from the intercept layer
@@ -674,6 +676,7 @@ export interface Activity {
   seq: number;
   intent_id?: string;
   worker: string; // session owner: planner | mainagent | work#1 ...
+  lane?: string; // 事件泳道：main / plan:<n> / sub:<role>:<n>
   ts: string;
   kind: ActivityKind;
   tool?: string;
@@ -776,8 +779,239 @@ export interface Conversation {
   llm_profile_id?: number;
   pinned?: boolean;
   pinned_at?: string | null;
+  // 执行引擎：single=单兵执行（默认）；plan_execute/supervisor=多 Agent 编排。
+  mode?: "single" | "plan_execute" | "supervisor";
+  // 并行派发开关：仅 supervisor 生效，默认关闭。
+  parallel_subagents?: boolean;
+  // 从零上下文：仅 supervisor 生效；开启后隔离项目工作区/历史事实与跨任务漏洞读取。
+  fresh_context?: boolean;
   created_at: string;
   updated_at: string;
+}
+
+// 会话事实黑板：已确认事实 / 资产 / 漏洞 / 排除项 / 未决问题。
+// 每轮注入一段摘要，长会话被压缩后仍守住关键约束。
+export interface ConversationFact {
+  id: number;
+  conversation_id: number;
+  kind: "fact" | "asset" | "vuln" | "exclusion" | "open";
+  text: string;
+  source: "manual" | "auto";
+  created_at: string;
+  updated_at: string;
+}
+
+// 计划执行（mode=plan_execute）的计划与步骤，供对话页计划卡片展示。
+export interface ConversationPlanStep {
+  id: number;
+  plan_id: number;
+  idx: number;
+  title: string;
+  task: string;
+  status: "pending" | "running" | "completed" | "failed" | "skipped" | "blocked" | "interrupted";
+  result?: string;
+  error?: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface ConversationPlan {
+  id: number;
+  conversation_id: number;
+  goal: string;
+  status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+  error?: string;
+  iterations?: number;
+  max_iterations?: number;
+  created_at: string;
+  updated_at: string;
+  steps: ConversationPlanStep[];
+}
+
+// 专家协作（mode=supervisor）的一次「主管 → 内置子角色」派发记录。
+export interface ConversationSubAgent {
+  id: number;
+  conversation_id: number;
+  turn_seq: number;
+  role: string; // 内置 recon/verify/exploit/summary，或自定义编排角色 key
+  task: string;
+  status: "running" | "completed" | "failed" | "stopped" | "interrupted";
+  result?: string;
+  error?: string;
+  started_at: string;
+  finished_at?: string;
+}
+
+// 专家协作子角色（内置 + 自定义）。
+export interface OrchestrationRole {
+  key: string;
+  label: string;
+  description: string;
+  prompt: string;
+  allowed_tools: string[];
+  denied_tools?: string[];
+  max_turns: number;
+  enabled: boolean;
+  builtin: boolean;
+}
+
+export interface OrchestrationRoleInput {
+  key: string;
+  label: string;
+  description?: string;
+  prompt: string;
+  allowed_tools?: string[];
+  denied_tools?: string[];
+  max_turns?: number;
+  enabled?: boolean;
+}
+
+// 观测与成本看板（阶段 4）。
+export interface ObservabilityTokens {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  effective_tokens: number;
+}
+
+export interface ObservabilityRun {
+  conversation_id: number;
+  title: string;
+  mode: "plan_execute" | "supervisor" | string;
+  created_at: string;
+  updated_at: string;
+  task_id: number;
+  task_name: string;
+  task_status: string;
+  plan_status: string;
+  plan_error?: string;
+  steps_total: number;
+  steps_done: number;
+  replans: number;
+  max_replans: number;
+  tokens: ObservabilityTokens;
+  subagents_total: number;
+  subagents_completed: number;
+  subagents_failed: number;
+  avg_subagent_ms: number;
+  findings: number;
+  tokens_per_finding: number;
+  evidence_files: number;
+  context_snapshots: number;
+}
+
+export interface ObservabilitySummary {
+  runs_total: number;
+  plan_runs: number;
+  supervisor_runs: number;
+  effective_tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  findings_total: number;
+  tokens_per_finding: number;
+  replans_total: number;
+  subagents_total: number;
+  subagents_completed: number;
+  subagents_failed: number;
+  subagent_success_rate: number;
+  avg_subagent_ms: number;
+  evidence_files: number;
+  context_snapshots: number;
+}
+
+export interface ProfileUsage {
+  profile_name: string;
+  calls: number;
+  tasks: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+}
+
+export interface ProfileDayUsage {
+  profile_name: string;
+  date: string; // YYYY-MM-DD (UTC)
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+}
+
+export interface ObservabilityMetrics {
+  generated_at: string;
+  summary: ObservabilitySummary;
+  runs: ObservabilityRun[];
+  usage_by_profile: ProfileUsage[];
+  usage_daily: ProfileDayUsage[];
+}
+
+// 攻击链分析（阶段 4）：节点均来自真实工具调用（tool_use_id + tool_result）。
+export interface AttackChainNode {
+  id: string;
+  phase: "recon" | "enumeration" | "exploit" | "impact" | "finding" | "other" | string;
+  phase_label: string;
+  title: string;
+  summary: string;
+  tool: string;
+  tool_use_id: string;
+  worker: string;
+  status: "verified" | "failed" | "unverified" | string;
+  evidence_verified?: boolean;
+  evidence?: string;
+  finding_id?: number;
+  finding_node_id?: number;
+  at: string;
+  activity_ids?: number[];
+}
+
+export interface AttackChainEdge {
+  from: string;
+  to: string;
+  rel: "leads_to" | "confirms" | string;
+}
+
+export interface AttackChainFinding {
+  id: number;
+  node_id: number;
+  severity: string;
+  vulnclass: string;
+  name: string;
+  summary?: string;
+}
+
+export interface AttackChainReport {
+  task_id: number;
+  conversation_id?: number;
+  task_name: string;
+  goal: string;
+  generated_at: string;
+  summary: {
+    total_nodes: number;
+    verified_nodes: number;
+    failed_nodes: number;
+    unverified_nodes?: number;
+    phase_counts: Record<string, number>;
+    phase_sequence: string[];
+    narrative: string;
+    findings_total: number;
+    trace_validated: boolean;
+  };
+  nodes: AttackChainNode[];
+  edges: AttackChainEdge[];
+  findings: AttackChainFinding[];
+}
+
+// 攻击链成果沉淀到项目事实黑板的返回摘要。
+export interface AttackChainPromoteResult {
+  project_key: string;
+  task_id: number;
+  created: number;
+  updated: number;
+  unchanged: number;
+  findings: number;
+  facts: string[];
 }
 
 // ---- Backend logs (/logs page) ----
@@ -1146,6 +1380,20 @@ export interface CyberspaceSearchConfig {
 export interface Settings {
   traffic_capture: boolean;
   agent_traffic_binding: boolean; // Agent 自动绑定流量证据；新部署默认开启，不影响人工绑定
+  // 工具治理：非核心工具的 schema 不随每轮请求发送，模型先用 SearchExtraTools 检索、
+  // 再用 ExecuteExtraTool 调用。默认关，开启后下一轮生效。
+  tool_defer_builtin?: boolean;
+  // 技能渐进式加载：技能正文单次注入的字数上限（0=不截断，默认 8000）。超限时按行截断并
+  // 追加「全文路径 + 章节行号区间 + 可精读文件」导航。每轮装配时读取，改完下一轮生效。
+  skill_inline_max?: number;
+  // 检索注入：planner/worker 每轮按目标与意图自动检索平台历史同类漏洞并注入上下文。
+  // 默认开，纯只读、单轮有字符上限；关闭后 agent 仍可用 search_findings 工具主动检索。
+  finding_recall_inject?: boolean;
+  // 知识库 RAG 自动注入：对话/planner/worker 自动检索安全知识库并注入参考片段。默认开。
+  knowledge_recall_inject?: boolean;
+  // 审批作用域：off(默认，ask 规则降级放行) / chat(仅交互会话等待人工) /
+  // all(会话与后台任务都等待人工)。每次工具调用实时读取，改完即时生效。
+  intercept_ask_scope?: string;
   llm_record: boolean; // LLM 录制开关（默认关）；关闭时不记录任何 LLM 调用
   // Web search. brave_key_set / tavily_key_set reflect whether a key is stored
   // (the values are never returned). On PUT, send the corresponding field to set/clear.
@@ -1174,6 +1422,13 @@ export interface Settings {
   // 操作约束注入范围(默认都开):把任务的 allow/deny 约束拼进对应 agent 的系统提示。
   constraints_inject_planner?: boolean;
   constraints_inject_worker?: boolean;
+  // 计划执行 2.0：Planner→Executor→Replanner 循环开关与单轮重规划上限（默认 10）。
+  plan_execute_replan_enabled?: boolean;
+  plan_execute_loop_max_iterations?: number;
+  // 步骤失败自动重试次数（默认 1，范围 0..3）；重试仍失败标记 blocked 交复盘器决策。
+  plan_execute_step_retry?: number;
+  // 单步时间预算（分钟，默认 8，范围 1..30）；超时标记 blocked 交复盘器决策。
+  plan_execute_step_timeout_minutes?: number;
   // 实验功能:noa 模型驱动上下文压缩(默认关)。开启后平台接入的四类 agent(planner/
   // worker/主 agent/对话)由 noa 接管上下文压缩,取代内置 compaction;每 run 读一次,对
   // 之后启动的 run 生效。
@@ -1196,6 +1451,7 @@ export interface NotificationFilter {
   vulnclass_exclude?: string[]; // 命中任一关键词即排除（排除优先于包含）
   on_status_change?: boolean; // 是否也接收漏洞处置状态变更事件
   on_llm_error?: boolean; // 是否接收任务因 LLM 异常自动暂停的告警
+  on_workflow_hitl?: boolean; // 是否接收工作流 HITL 待审批事件
 }
 
 // NotificationChannel 是一个渠道实例。config 的字段随 kind 而异，
@@ -1441,6 +1697,15 @@ export interface SkillItem {
   last_used?: string;
 }
 
+// SkillCatalog 是技能目录（每轮随 Skill 工具下发的「名称 + 描述」清单）的占用统计。
+// 超出 budget 后清单退化为纯名称，names_only=true —— 模型会失去「何时该用哪个技能」的描述。
+export interface SkillCatalog {
+  chars: number;
+  budget: number;
+  skills: number;
+  names_only: boolean;
+}
+
 // SkillCall 是一次 Skill() 调用（单个 skill 的最近调用列表）。
 export interface SkillCall {
   ts: string;
@@ -1478,6 +1743,16 @@ export interface Tool {
 }
 
 // ---- Stats ----
+export interface ActivityWorkerStat {
+  worker: string;
+  count: number;
+  tools: number;
+  errors: number;
+  last_at: string;
+  tokens?: TokenTotal;
+  samples?: Activity[];
+}
+
 export interface Stats {
   assets: number;
   engine_mode: EngineMode;
@@ -1485,6 +1760,8 @@ export interface Stats {
   roe_enabled: boolean;
   findings_confirmed: number;
   active_task?: Partial<Task>;
+  activity_total?: number;
+  activity_workers?: ActivityWorkerStat[];
 }
 
 // ---- Intercept Rules ----
@@ -1507,6 +1784,22 @@ export interface InterceptRule {
   timeout_action: "deny" | "allow";
   created_at: string;
   updated_at: string;
+}
+
+export interface InterceptRuleMatchDecision {
+  rule_id?: number;
+  rule_name?: string;
+  action?: InterceptAction;
+  message?: string;
+  timeout_enabled?: boolean;
+  timeout_seconds?: number;
+  timeout_action?: string;
+}
+
+export interface InterceptRuleTestResult {
+  tool_name: string;
+  matched: boolean;
+  decision?: InterceptRuleMatchDecision;
 }
 
 // ---- Asset Intercept Rules（资产拦截：全局黑名单） ----
@@ -1847,4 +2140,388 @@ export interface InterceptExecution {
   session: string;
   seq: number;
   items: Activity[];
+}
+
+// ---- 工作流（固定剧本）：节点图定义、草稿、运行记录 ----
+
+export type WorkflowNodeType = "start" | "agent" | "tool" | "condition" | "hitl" | "output" | "end";
+
+export interface WorkflowPosition {
+  x: number;
+  y: number;
+}
+
+export interface WorkflowNode {
+  id: string;
+  type: WorkflowNodeType;
+  label?: string;
+  position: WorkflowPosition;
+  config: Record<string, unknown>;
+}
+
+export interface WorkflowEdge {
+  id?: string;
+  source: string;
+  target: string;
+  label?: string;
+  config?: Record<string, unknown>;
+}
+
+export interface WorkflowGraph {
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  config?: Record<string, unknown>;
+}
+
+export interface WorkflowSummary {
+  id: number;
+  name: string;
+  description: string;
+  enabled: boolean;
+  version: number;
+  graph: WorkflowGraph;
+  created_at: string;
+  updated_at: string;
+  last_run_id?: string;
+  last_run_status?: string;
+  last_run_started_at?: string;
+}
+
+export interface WorkflowDryRunResult {
+  dry_run?: boolean;
+  status: string;
+  error?: string;
+  outputs: Record<string, unknown>;
+  node_runs: WorkflowNodeRun[];
+  executed: string[];
+  skipped: string[];
+  metrics?: WorkflowRunMetrics;
+}
+
+export interface WorkflowDraftAudit {
+  savable: boolean;
+  validation?: string;
+  repaired?: string[];
+  missing_fields?: string[];
+  risk_warnings?: string[];
+  assumptions?: string[];
+  high_risk?: boolean;
+  needs_hitl: boolean;
+}
+
+export interface WorkflowDraft {
+  name: string;
+  description: string;
+  graph: WorkflowGraph;
+  notes: string[];
+  // rule=规则草稿；llm=模型生成；rule_fallback=模型生成失败回退规则草稿
+  generator?: "rule" | "llm" | "rule_fallback" | string;
+  // 自动修复与风险审计（LLM 草稿与规则草稿均会返回）
+  audit?: WorkflowDraftAudit;
+}
+
+// 工具节点可用的工具选项（与智能体工具装配一致：内置 / 领域 / 自定义 / MCP）。
+export interface WorkflowToolOption {
+  name: string;
+  description: string;
+  source: string;
+}
+
+// 工作流触发器：定时 / 发现漏洞 / 新建任务，由调度器自动发起运行。
+export interface WorkflowTrigger {
+  id: number;
+  workflow_id: number;
+  enabled: boolean;
+  interval_sec: number;
+  interval_message: string;
+  on_finding: boolean;
+  finding_message: string;
+  on_task_create: boolean;
+  task_create_message: string;
+  last_fire?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowTriggerInput {
+  enabled: boolean;
+  interval_sec: number;
+  interval_message?: string;
+  on_finding: boolean;
+  finding_message?: string;
+  on_task_create: boolean;
+  task_create_message?: string;
+}
+
+export type WorkflowRunStatus =
+  | "running"
+  | "awaiting_hitl"
+  | "completed"
+  | "failed"
+  | "rejected"
+  | "cancelled"
+  | "interrupted";
+
+export interface WorkflowNodeRun {
+  node_id: string;
+  type: WorkflowNodeType;
+  label?: string;
+  status: "completed" | "failed" | "rejected" | "skipped" | "cancelled";
+  output?: string;
+  error?: string;
+  started_at: string;
+  finished_at: string;
+  duration_ms: number;
+  // Agent 节点消耗的 LLM token/费用（运行结束后由服务端回填）
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  cost_usd?: number;
+}
+
+export interface WorkflowRunMetrics {
+  total_nodes: number;
+  executed_nodes: number;
+  skipped_nodes: number;
+  failed_nodes: number;
+  tool_calls: number;
+  agent_calls: number;
+  llm_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  priced: boolean;
+  currency?: string;
+  unpriced_models?: string[];
+  duration_ms: number;
+}
+
+export interface LLMPricingEntry {
+  input_per_million: number;
+  output_per_million: number;
+  cache_read_per_million: number;
+  cache_write_per_million: number;
+}
+
+export interface LLMPricingConfig {
+  currency: string;
+  models: Record<string, LLMPricingEntry>;
+}
+
+export interface WorkflowPendingHitl {
+  node_id: string;
+  label?: string;
+  prompt: string;
+  reviewer: string;
+  // 写入全局审批中心 intercept_pending 的审批单号
+  pending_id?: number;
+}
+
+export interface WorkflowRun {
+  id: string;
+  workflow_id: number;
+  workflow_version: number;
+  workflow_name?: string;
+  status: WorkflowRunStatus;
+  inputs: Record<string, unknown>;
+  outputs: Record<string, unknown>;
+  node_runs: WorkflowNodeRun[];
+  metrics?: WorkflowRunMetrics;
+  pending_hitl?: WorkflowPendingHitl | null;
+  error: string;
+  started_at: string;
+  finished_at?: string | null;
+}
+
+// ---- 安全知识库 RAG：文档、分块、检索命中与日志 ----
+
+export interface KnowledgeDocument {
+  id: number;
+  title: string;
+  category: string;
+  tags: string[];
+  content?: string; // 详情/编辑接口返回全文；列表接口不返回
+  preview?: string; // 列表接口返回摘要
+  char_count: number;
+  chunk_count: number;
+  enabled: boolean;
+  embed_model: string;
+  indexed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeChunk {
+  id: number;
+  chunk_index: number;
+  heading: string;
+  content: string;
+  has_embedding: boolean;
+  embed_model: string;
+}
+
+export interface KnowledgeDocumentDetail {
+  document: KnowledgeDocument;
+  chunks: KnowledgeChunk[];
+}
+
+export interface KnowledgeStats {
+  documents: number;
+  enabled: number;
+  chunks: number;
+  embedded_chunks: number;
+  categories: number;
+  total_chars: number;
+  last_indexed_at?: string | null;
+}
+
+export interface KnowledgeHit {
+  chunk_id: number;
+  document_id: number;
+  chunk_index: number;
+  title: string;
+  category: string;
+  heading: string;
+  content: string;
+  score: number;
+  vector_score: number;
+  lexical_score: number;
+}
+
+export interface KnowledgeSearchResponse {
+  query: string;
+  category?: string;
+  top_k: number;
+  mode: string; // lexical | hybrid
+  hits: KnowledgeHit[];
+  latency_ms: number;
+  indexed_chunks: number;
+  embed_error?: string;
+}
+
+export interface KnowledgeSearchLog {
+  id: number;
+  query: string;
+  category: string;
+  top_k: number;
+  hit_count: number;
+  top_score: number;
+  mode: string;
+  latency_ms: number;
+  source: string;
+  created_at: string;
+}
+
+export interface KnowledgeEmbedSettings {
+  base_url: string;
+  model: string;
+  has_key: boolean;
+  configured: boolean;
+  mode: string;
+  recall_enabled: boolean;
+  chunk_size: number;
+  chunk_overlap: number;
+}
+
+export interface KnowledgeOverview {
+  documents: KnowledgeDocument[];
+  stats: KnowledgeStats;
+  categories: string[];
+  logs: KnowledgeSearchLog[];
+  embed: KnowledgeEmbedSettings;
+  recall_enabled: boolean;
+}
+
+export interface KnowledgeReindexAllResult {
+  total: number;
+  succeeded: number;
+  failed: number;
+  embed_failed: number;
+  errors: string[];
+}
+
+// ---- 漏洞情报（NVD / CISA KEV / GitHub PoC 只读事实层）----
+
+export interface VulnIntelSyncSource {
+  source: string;
+  last_sync_at?: string | null;
+  cursor: string;
+  total_synced: number;
+  last_error: string;
+  enabled: boolean;
+  error_hint?: string;
+  ok?: boolean;
+}
+
+export interface VulnIntelConfig {
+  enabled: boolean;
+  // 读取时为脱敏掩码；写入时空串=保持不变，清除时传 "-"。
+  nvd_api_key: string;
+  nvd_key_set: boolean;
+  github_token: string;
+  github_token_set: boolean;
+  proxy: string;
+  effective_proxy: string;
+  poc_enabled: boolean;
+  backfill_days: number;
+  max_runtime_minutes: number;
+  fast_lane_enabled: boolean;
+  fast_lane_interval_minutes: number;
+  fast_lane_window_days: number;
+}
+
+export interface VulnIntelStatus {
+  sources: VulnIntelSyncSource[];
+  counts: Record<string, number>;
+  enabled: boolean;
+  config: VulnIntelConfig;
+  sync_running: boolean;
+  sync_started_at: number;
+  sync_phase: string;
+  next_tick_hint: string;
+}
+
+export interface VulnIntelConfigInput {
+  enabled?: boolean;
+  nvd_api_key?: string;
+  github_token?: string;
+  proxy?: string;
+  poc_enabled?: boolean;
+  backfill_days?: number;
+  max_runtime_minutes?: number;
+  fast_lane_enabled?: boolean;
+  fast_lane_interval_minutes?: number;
+  fast_lane_window_days?: number;
+}
+
+export interface VulnIntelProbeResult {
+  source: string;
+  target: string;
+  ok: boolean;
+  status: number;
+  latency_ms: number;
+  error?: string;
+  hint?: string;
+  proxy_used?: string;
+}
+
+export interface VulnIntelProbeResponse {
+  proxy: string;
+  effective: boolean;
+  results: VulnIntelProbeResult[];
+}
+
+export interface VulnIntelAssetMatch {
+  asset_id: number;
+  asset_label: string;
+  cve_id: string;
+  product: string;
+  technology: string;
+  severity: string;
+  cvss_score?: number | null;
+  kev: boolean;
 }

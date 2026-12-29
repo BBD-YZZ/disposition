@@ -14,6 +14,7 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/BBD-YZZ/disposition/agent"
 	"github.com/BBD-YZZ/disposition/db"
+	"github.com/BBD-YZZ/disposition/intercept"
 )
 
 // jsonResult marshals v to a JSON tool result.
@@ -241,6 +242,22 @@ func (s *Server) toolListLLMProfiles() actool.CoreTool {
 		})
 }
 
+// spawnOrAdoptTask 创建 spawn_task 的执行任务：若调用来自单个智能对话，且该会话当前
+// 绑定的是尚未启动的自动占位任务，则直接接管这个占位任务（任务中心只保留一条，
+// 对话流已在其探索流里、总指挥官可见）；其余情况按原路径新建独立任务。
+func (s *Server) spawnOrAdoptTask(ctx context.Context, description, goal string, opts db.TaskCreateOptions) (*Task, error) {
+	if adopted := s.adoptableSpawnTask(intercept.ConvIDFromContext(ctx)); adopted != nil {
+		at, err := s.m.AdoptTaskForSpawn(adopted.ID, description, goal, opts)
+		if err == nil && at != nil {
+			return at, nil
+		}
+		if err != nil {
+			log.Printf("[spawn_task] 接管会话占位任务 %s 失败，回退为新建任务: %v", adopted.ID, err)
+		}
+	}
+	return s.m.CreateTaskWithOptions(description, goal, opts)
+}
+
 func (s *Server) toolSpawnTask() actool.CoreTool {
 	return wrTool("spawn_task",
 		"新建一个子任务并启动探索引擎，返回 task_id。用于把一件事(如一道题/一个目标)派成独立任务。parent_ref 可选：填当前编排关联的父任务 id 做父子关联。",
@@ -254,7 +271,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			"plan_heartbeat_seconds": map[string]any{"type": "integer", "description": "可选：planner 心跳触发间隔(秒)。距上轮规划结束/任务开始满该值且期间无触发 → 触发一轮规划(兜底死锁 + 唤醒去监督飞行中的 worker)。留空或 0 = 默认 600(10min)；"},
 			"seed_first_intent":      map[string]any{"type": "boolean", "description": "可选：对于简单任务可开启，创建时直接下发一条种子意图(内容=描述+目标)让 worker 免等首轮 planner 直接开跑测试；默认 false(走标准先规划再执行)。"},
 		}, "description", "goal"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				Description          string          `json:"description"`
 				Goal                 string          `json:"goal"`
@@ -308,7 +325,10 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			if pin != nil {
 				llmIDs = []int64{*pin}
 			}
-			t, err := s.m.CreateTaskWithOptions(a.Description, a.Goal, db.TaskCreateOptions{
+			// 任务中心以 name 为主标签：用"任务描述(简短标题)"兜底，避免 spawn 出来的任务显示“未命名”。
+			name := strings.TrimSpace(a.Description)
+			t, err := s.spawnOrAdoptTask(ctx, a.Description, a.Goal, db.TaskCreateOptions{
+				Name:                 name,
 				SourceTaskIDs:        sourceIDs,
 				LLMProfileIDs:        llmIDs,
 				TimeoutSeconds:       a.TimeoutSeconds,
@@ -2091,5 +2111,23 @@ func (s *Server) seedAutoDefaultBindings() {
 		log.Printf("[auto] 默认绑定失败: %v", err)
 		return
 	}
+	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// seedSearchFindingsBindings 给老库已有的 tools 行补上 search_findings 的默认绑定。
+// SeedTool 是「首次插入即固定」，新增工具改默认绑定到不了已存在的行；用 settings 开关
+// 保证只补一次，之后用户手动解绑不会被重启改回来。
+func (s *Server) seedSearchFindingsBindings() {
+	const flag = "search_findings_bindings_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	keys := []string{"search_findings"}
+	if err := s.m.pg.AddAgentToToolBinding("worker", keys); err != nil {
+		log.Printf("[search_findings] 默认绑定失败: %v", err)
+		return
+	}
+	_ = s.m.pg.AddAgentToToolBinding("planner", keys)
+	_ = s.m.pg.AddAgentToToolBinding("mainagent", keys)
 	_ = s.m.pg.SetSetting(flag, "true")
 }

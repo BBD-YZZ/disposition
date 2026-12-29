@@ -98,7 +98,7 @@ COPY dist/${TARGETARCH}/disposition /app/disposition
 COPY start.sh /app/start.sh
 RUN chmod +x /app/disposition /app/start.sh
 COPY skills/ /app/skills/
-# data/（SQLite + jwt.key）持久化点
+# data/（JWT 密钥、任务工作目录、本地文件与部分本地加密密钥）持久化点
 VOLUME ["/app/data"]
 EXPOSE 8787 8788
 ENTRYPOINT ["/app/start.sh"]

@@ -31,6 +31,10 @@ func (s *Server) webuiHandler() http.Handler {
 		if p == "" {
 			p = "index.html"
 		}
+		// 大屏主题页（display/*.html）由前端内嵌后经常迭代，禁止浏览器强缓存，避免 Firefox 长时间使用旧脚本。
+		if strings.HasSuffix(p, ".html") || strings.HasPrefix(p, "display/") {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 		// 1) exact file (assets: _next/*, favicon.ico, ...)
 		// 2) route dir → <p>/index.html (trailingSlash export)
 		// 3) <p>.html

@@ -1043,7 +1043,18 @@ func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
 		}
 		nodes = append(nodes, node)
 	}
-	writeJSON(w, 200, map[string]any{"skills": nodes})
+	writeJSON(w, 200, map[string]any{"skills": nodes, "catalog": skillCatalogPayload(allReg)})
+}
+
+// skillCatalogPayload reports the per-turn skill listing footprint for the skills
+// page (M9-A): characters spent, the hard budget, and whether the listing already
+// degraded to names only. nil registry → nil payload (page hides the meter).
+func skillCatalogPayload(reg *skill.Registry) any {
+	if reg == nil {
+		return nil
+	}
+	chars, budget, count, namesOnly := agent.SkillCatalogUsage(reg)
+	return map[string]any{"chars": chars, "budget": budget, "skills": count, "names_only": namesOnly}
 }
 
 // fsSkillUsage returns one skill's recent invocations, newest first (detail panel).

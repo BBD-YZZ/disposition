@@ -24,6 +24,8 @@ type Filter struct {
 	OnStatusChange bool `json:"on_status_change"`
 	// OnLLMError 决定该渠道是否接收任务因 LLM 异常自动暂停的告警。该类告警始终实时投递。
 	OnLLMError bool `json:"on_llm_error"`
+	// OnWorkflowHitl 决定该渠道是否接收工作流停在人工审批节点（HITL）的待办通知。
+	OnWorkflowHitl bool `json:"on_workflow_hitl"`
 }
 
 // ParseFilter 解析渠道过滤配置。
@@ -78,6 +80,10 @@ func Match(f Filter, s Snapshot) bool {
 			return false
 		}
 		return len(f.TaskIDs) == 0 || slices.Contains(f.TaskIDs, s.TaskID)
+	}
+	// 工作流 HITL 是运维待办而非漏洞事件：只受独立开关控制，不套用任务/资产/漏洞类型过滤。
+	if s.Kind == EventWorkflowHitl {
+		return f.OnWorkflowHitl
 	}
 	// 状态变更事件只有显式开启的渠道才接收。默认关，因为绝大多数使用者
 	// 期望「推送」指的是「发现新漏洞」，而不是流水账式地跟进每个状态流转。

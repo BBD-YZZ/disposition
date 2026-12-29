@@ -47,6 +47,7 @@ import { cn } from "@/lib/utils";
 import type {
   InterceptAction,
   InterceptRule,
+  InterceptRuleTestResult,
   JudgeConfig,
   JudgeDayUsage,
   JudgeUsage,
@@ -441,6 +442,13 @@ export default function InterceptPage() {
   const [scopeSaving, setScopeSaving]   = React.useState(false);
   const [scopeTools, setScopeTools]     = React.useState<string[]>([]); // 页头信息条:当前进入拦截的工具
 
+  // ---- rule test-match dialog（只做规则匹配，不执行工具/不写审批） ----
+  const [testOpen, setTestOpen]         = React.useState(false);
+  const [testTool, setTestTool]         = React.useState("Bash");
+  const [testInput, setTestInput]       = React.useState('{"command":"curl https://www.gov.cn/"}');
+  const [testBusy, setTestBusy]         = React.useState(false);
+  const [testResult, setTestResult]     = React.useState<InterceptRuleTestResult | null>(null);
+
   // ---- data ----
 
   const loadScope = React.useCallback(async () => {
@@ -584,6 +592,33 @@ export default function InterceptPage() {
 
   const toolGroups = React.useMemo(() => groupTools(allTools), [allTools]);
 
+  async function runTestMatch() {
+    if (testBusy) return;
+    const name = testTool.trim();
+    if (!name) {
+      toast.error("请填写工具名 tool_name");
+      return;
+    }
+    let payload: unknown = {};
+    const raw = testInput.trim();
+    if (raw) {
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        payload = raw; // 非 JSON 文本按字符串提交，后端同样支持
+      }
+    }
+    setTestBusy(true);
+    try {
+      const r = await api.interceptTestRule({ tool_name: name, tool_input: payload });
+      setTestResult(r);
+    } catch (e) {
+      toast.error("试匹配失败：" + (e as Error).message);
+    } finally {
+      setTestBusy(false);
+    }
+  }
+
   const enabledCount = rules.filter((r) => r.enabled).length;
   const denyCount = rules.filter((r) => r.action === "deny").length;
   const askCount = rules.filter((r) => r.action === "ask").length;
@@ -609,10 +644,24 @@ export default function InterceptPage() {
           </>
         }
         actions={
-          <Button onClick={openNew} size="sm" className="shrink-0">
-            <PlusIcon className="size-4" />
-            新建规则
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="shrink-0"
+              onClick={() => {
+                setTestResult(null);
+                setTestOpen(true);
+              }}
+            >
+              <ShieldAlertIcon className="size-4" />
+              试匹配
+            </Button>
+            <Button onClick={openNew} size="sm" className="shrink-0">
+              <PlusIcon className="size-4" />
+              新建规则
+            </Button>
+          </div>
         }
       />
 
@@ -968,6 +1017,89 @@ export default function InterceptPage() {
             <Button variant="outline" size="sm" onClick={() => setScopeOpen(false)}>取消</Button>
             <Button size="sm" onClick={saveScope} disabled={scopeSaving || scopeLoading}>
               {scopeSaving ? "保存中…" : "保存"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ---- rule test-match dialog ---- */}
+      <Dialog open={testOpen} onOpenChange={setTestOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ShieldAlertIcon className="h-4 w-4" />
+              拦截规则试匹配
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              使用与真实工具调用相同的 Match 逻辑（含 JSON 转义还原、键/值、多轮百分号解码候选），但不执行工具、不写审批或审计记录，也不触发模型兜底判定。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="grid gap-1.5">
+              <Label className="text-xs">工具名 tool_name</Label>
+              <Input value={testTool} onChange={(e) => setTestTool(e.target.value)} placeholder="例如 Bash / WebFetch" />
+            </div>
+            <div className="grid gap-1.5">
+              <Label className="text-xs">工具输入 tool_input（JSON 对象或任意文本）</Label>
+              <Textarea
+                rows={4}
+                className="font-mono text-[12px]"
+                value={testInput}
+                onChange={(e) => setTestInput(e.target.value)}
+                placeholder='{"command":"curl https://example.com"}'
+              />
+            </div>
+            <Button size="sm" onClick={() => void runTestMatch()} disabled={testBusy}>
+              {testBusy ? "匹配中…" : "开始试匹配"}
+            </Button>
+            {testResult && (
+              <div className="space-y-1.5 rounded-md border border-border/70 p-3 text-[12.5px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Signal
+                    tone={
+                      testResult.matched
+                        ? testResult.decision?.action === "deny"
+                          ? "bad"
+                          : testResult.decision?.action === "ask"
+                            ? "warn"
+                            : "ok"
+                        : "ok"
+                    }
+                    label={testResult.matched ? "已命中规则" : "未命中规则"}
+                    pulse={false}
+                  />
+                  <span className="tech text-[12px] text-muted-foreground">tool: {testResult.tool_name}</span>
+                </div>
+                {testResult.matched && testResult.decision && (
+                  <div className="space-y-1">
+                    <div>
+                      规则：<span className="font-medium">{testResult.decision.rule_name || "未命名规则"}</span>
+                      （ID {testResult.decision.rule_id ?? "-"}）
+                    </div>
+                    <div>
+                      动作：<span className="font-medium">{testResult.decision.action}</span>
+                      {testResult.decision.timeout_enabled
+                        ? ` · 超时 ${testResult.decision.timeout_seconds}s 后 ${testResult.decision.timeout_action}`
+                        : ""}
+                    </div>
+                    {testResult.decision.message && (
+                      <div className="whitespace-pre-wrap break-words text-muted-foreground">
+                        说明：{testResult.decision.message}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {!testResult.matched && (
+                  <p className="text-muted-foreground">
+                    没有启用中的规则命中该调用；真实调用会继续进入模型兜底判定（若已启用）。
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setTestOpen(false)}>
+              关闭
             </Button>
           </div>
         </DialogContent>

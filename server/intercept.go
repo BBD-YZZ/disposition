@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -129,6 +130,66 @@ func (s *Server) interceptListRules(w http.ResponseWriter, r *http.Request) {
 		rules = []db.InterceptRule{}
 	}
 	writeJSON(w, 200, map[string]any{"rules": rules})
+}
+
+// interceptTestRule 只做规则试匹配：使用与真实工具调用相同的 Match 逻辑
+// （含 JSON 转义还原、键/值/原始文本、多轮百分号解码候选），但不执行工具、
+// 不写审批/审计记录，也不触发 LLM 兜底裁判。
+func (s *Server) interceptTestRule(w http.ResponseWriter, r *http.Request) {
+	if s.m == nil || s.m.interceptor == nil {
+		writeErr(w, 503, "拦截器尚未初始化")
+		return
+	}
+	if pg := s.pg(w); pg == nil {
+		return
+	}
+	var req struct {
+		ToolName  string          `json:"tool_name"`
+		ToolInput json.RawMessage `json:"tool_input"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	toolName := strings.TrimSpace(req.ToolName)
+	if toolName == "" {
+		writeErr(w, 400, "tool_name 不能为空")
+		return
+	}
+	input := []byte("{}")
+	if len(req.ToolInput) > 0 {
+		raw := bytes.TrimSpace(req.ToolInput)
+		if len(raw) > 1<<20 {
+			writeErr(w, 400, "tool_input 不能超过 1MB")
+			return
+		}
+		if len(raw) > 0 {
+			if raw[0] == '"' {
+				var str string
+				if err := json.Unmarshal(raw, &str); err != nil {
+					writeErr(w, 400, "tool_input 字符串解析失败: "+err.Error())
+					return
+				}
+				input = []byte(str)
+			} else {
+				input = raw
+			}
+		}
+	}
+	dec, matched := s.m.interceptor.Match(toolName, input)
+	resp := map[string]any{"tool_name": toolName, "matched": matched}
+	if matched {
+		resp["decision"] = map[string]any{
+			"rule_id":         dec.RuleID,
+			"rule_name":       dec.RuleName,
+			"action":          dec.Action,
+			"message":         dec.Message,
+			"timeout_enabled": dec.TimeoutEnabled,
+			"timeout_seconds": dec.TimeoutSeconds,
+			"timeout_action":  dec.TimeoutAction,
+		}
+	}
+	writeJSON(w, 200, resp)
 }
 
 func (s *Server) interceptCreateRule(w http.ResponseWriter, r *http.Request) {

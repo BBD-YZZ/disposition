@@ -72,6 +72,11 @@ func taskInfoFromCtx(ctx context.Context) (taskID, agentName string) {
 	return "", ""
 }
 
+// TaskInfoFromContext 返回由 WithTaskContext 注入的任务 id 与执行方名称（未注入时为空）。
+func TaskInfoFromContext(ctx context.Context) (taskID, agentName string) {
+	return taskInfoFromCtx(ctx)
+}
+
 func taskEmitFromCtx(ctx context.Context) func(db.Activity) {
 	f, _ := ctx.Value(taskEmitCtxKey).(func(db.Activity))
 	return f
@@ -128,8 +133,20 @@ type Interceptor struct {
 	mu           sync.RWMutex
 	cached       []compiledRule  // sorted by priority DESC; nil means not loaded yet
 	enabledTools map[string]bool // nil means not loaded yet
+	customTools  map[string]bool // user-installed tools; cached briefly
+	customAt     time.Time
 	pending      *pendingManager
 	reviewer     Reviewer // nil = LLM fallback judge not wired
+	// onDecide 在审批记录被人工裁决（Decide/DecideWithReason）后回调，供工作流 HITL 等
+	// 额外等待方收到全局审批中心的决策（pendingID, 是否允许, 最终理由）。
+	onDecide func(pendingID int64, allowed bool, reason string)
+}
+
+// SetOnDecide 注册全局审批裁决回调（工作流 HITL 对接审批中心用）；传 nil 取消。
+func (i *Interceptor) SetOnDecide(fn func(pendingID int64, allowed bool, reason string)) {
+	i.mu.Lock()
+	i.onDecide = fn
+	i.mu.Unlock()
 }
 
 // SetReviewer installs the LLM fallback judge callback. Passing nil disables it.
@@ -160,7 +177,81 @@ func (i *Interceptor) Invalidate() {
 	i.mu.Lock()
 	i.cached = nil
 	i.enabledTools = nil
+	i.customTools = nil
 	i.mu.Unlock()
+}
+
+// askScopeSetting controls where an `ask` verdict is allowed to block for human
+// approval: off (default, ask degrades to allow), chat (interactive sessions
+// only) or all (sessions and background tasks).
+const askScopeSetting = "intercept_ask_scope"
+
+// AskScope returns the configured approval scope, defaulting to "off".
+func (i *Interceptor) AskScope() string {
+	v, ok, _ := i.db.GetSetting(askScopeSetting)
+	if !ok {
+		return "off"
+	}
+	switch v = strings.ToLower(strings.TrimSpace(v)); v {
+	case "chat", "all":
+		return v
+	default:
+		return "off"
+	}
+}
+
+// SetAskScope persists the approval scope. Only off/chat/all are accepted;
+// anything else falls back to off. Call Invalidate afterwards is not needed —
+// the scope is read from settings on every check.
+func (i *Interceptor) SetAskScope(scope string) error {
+	switch s := strings.ToLower(strings.TrimSpace(scope)); s {
+	case "chat", "all":
+		return i.db.SetSetting(askScopeSetting, s)
+	default:
+		return i.db.SetSetting(askScopeSetting, "off")
+	}
+}
+
+// AllowsAsk reports whether an ask verdict may block for approval. convID == 0
+// means a background task with no conversation attached: blocking there makes
+// every step wait for a timeout (default 60s) before being denied, so "chat"
+// scope deliberately excludes it.
+func (i *Interceptor) AllowsAsk(convID int64) bool {
+	switch i.AskScope() {
+	case "all":
+		return true
+	case "chat":
+		return convID != 0
+	default:
+		return false
+	}
+}
+
+// customToolNames returns the set of user-installed tool names (tools.kind is
+// not "builtin"), cached for 30 seconds. Errors degrade to an empty set.
+func (i *Interceptor) customToolNames() map[string]bool {
+	i.mu.RLock()
+	if i.customTools != nil && time.Since(i.customAt) < 30*time.Second {
+		m := i.customTools
+		i.mu.RUnlock()
+		return m
+	}
+	i.mu.RUnlock()
+
+	m := map[string]bool{}
+	tools, err := i.db.ListTools()
+	if err == nil {
+		for _, t := range tools {
+			if t != nil && t.Kind != "builtin" {
+				m[t.Key] = true
+			}
+		}
+	}
+
+	i.mu.Lock()
+	i.customTools, i.customAt = m, time.Now()
+	i.mu.Unlock()
+	return m
 }
 
 func (i *Interceptor) loadLocked() error {
@@ -236,16 +327,25 @@ func (i *Interceptor) IsToolEnabled(name string) bool {
 	if i.enabledTools != nil {
 		v := i.enabledTools[name]
 		i.mu.RUnlock()
-		return v
+		if v {
+			return true
+		}
+		return i.customToolNames()[name]
 	}
 	i.mu.RUnlock()
 
 	i.mu.Lock()
-	defer i.mu.Unlock()
 	if i.enabledTools == nil {
 		_ = i.loadLocked()
 	}
-	return i.enabledTools[name]
+	v := i.enabledTools[name]
+	i.mu.Unlock()
+	if v {
+		return true
+	}
+	// 用户安装的自定义工具（kind 非 builtin）不在默认工具集里，也要进入拦截路径，
+	// 否则「自定义工具调用需确认」对它们失效。
+	return i.customToolNames()[name]
 }
 
 // GetEnabledTools returns the ordered list of tool names that are currently
@@ -508,11 +608,29 @@ func judgeActionLabel(action string) string {
 // (Decision{}, false) if no rule matches.
 func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 	rules, err := i.rules()
-	if err != nil || len(rules) == 0 {
+	if err != nil {
 		return Decision{}, false
 	}
+	// 候选文本按调用生成一次：原始输入、JSON 转义还原后的键/字符串值、多轮 %xx 解码变体。
+	// 既有规则仍匹配原始文本，因此兼容旧行为；新候选只增加防绕过覆盖。
+	var toolCands, inputCands []string
 	for _, r := range rules {
-		if ruleMatches(r, toolName, input) {
+		var cands []string
+		switch r.MatchTarget {
+		case "tool_name":
+			if toolCands == nil {
+				toolCands = toolNameCandidates(toolName)
+			}
+			cands = toolCands
+		case "tool_input":
+			if inputCands == nil {
+				inputCands = inputCandidates(input)
+			}
+			cands = inputCands
+		default:
+			continue
+		}
+		if matchRuleCandidates(r, cands) {
 			msg := r.Message
 			if msg == "" {
 				msg = defaultMessage(r.Action, r.Name)
@@ -529,23 +647,34 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 			}, true
 		}
 	}
+	// 自定义工具的名字是安装后才有的，没法写成固定规则，所以在这里兜底成 ask。
+	if i.customToolNames()[toolName] {
+		return Decision{
+			RuleName:       customToolAskRuleName,
+			Action:         "ask",
+			Message:        "拦截规则 [" + customToolAskRuleName + "] 要求用户审批，请等待",
+			TimeoutEnabled: true,
+			TimeoutSeconds: 120,
+			TimeoutAction:  "deny",
+		}, true
+	}
 	return Decision{}, false
 }
 
+// customToolAskRuleName is the rule label shown for user-installed tools, which
+// cannot be enumerated in intercept_rules because their names appear only after
+// installation.
+const customToolAskRuleName = "[内置] 自定义工具调用需确认"
+
 func ruleMatches(r compiledRule, toolName string, input []byte) bool {
-	var subject string
 	switch r.MatchTarget {
 	case "tool_name":
-		subject = toolName
+		return matchRuleCandidates(r, toolNameCandidates(toolName))
 	case "tool_input":
-		subject = string(input)
+		return matchRuleCandidates(r, inputCandidates(input))
 	default:
 		return false
 	}
-	if r.MatchType == "regex" {
-		return r.re != nil && r.re.MatchString(subject)
-	}
-	return strings.Contains(subject, r.Pattern)
 }
 
 func defaultMessage(action, name string) string {
@@ -634,13 +763,13 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 		Detail:  string(detail),
 	}
 
-	if convID != 0 {
+	if taskEmit != nil {
+		// Task worker / 编排步骤：走注入的 emit，审批请求写入任务探索流并镜像到对话流
+		// （编排的 emit 会同时写 conversation_activities 与任务探索活动）。
+		taskEmit(activity)
+	} else if convID != 0 {
 		// Chat session: write inline card to the conversation stream.
 		_, _ = i.db.AppendConvActivity(convID, activity)
-	} else if taskEmit != nil {
-		// Task worker: emit to the exploration activity stream so it appears
-		// inline in the session transcript (the emit fn stamps NodeID + Worker).
-		taskEmit(activity)
 	}
 
 	if !dec.TimeoutEnabled {
@@ -693,6 +822,12 @@ var ErrAlreadyDecided = errors.New("审批已处理或不存在，请刷新记�
 
 // Decide resolves a pending request. Called by the HTTP decide endpoint.
 func (i *Interceptor) Decide(pendingID int64, allowed bool) error {
+	return i.DecideWithReason(pendingID, allowed, "")
+}
+
+// DecideWithReason 与 Decide 相同，但允许调用方附带一段备注（工作流 HITL 审批会带评论/拒绝原因）。
+// 裁决写库后回调全局 onDecide，让除工具调用阻塞方之外的等待方（如工作流运行）同步恢复。
+func (i *Interceptor) DecideWithReason(pendingID int64, allowed bool, note string) error {
 	status := "denied"
 	if allowed {
 		status = "allowed"
@@ -700,6 +835,13 @@ func (i *Interceptor) Decide(pendingID int64, allowed bool) error {
 	action, reason := "deny", "人工拒绝执行"
 	if allowed {
 		action, reason = "allow", "人工允许执行"
+	}
+	if note = strings.TrimSpace(note); note != "" {
+		if allowed {
+			reason = "人工允许执行：" + note
+		} else {
+			reason = "人工拒绝：" + note
+		}
 	}
 	resolved, err := i.resolvePending(pendingID, status, action, reason)
 	if err != nil {
@@ -709,5 +851,11 @@ func (i *Interceptor) Decide(pendingID int64, allowed bool) error {
 		return ErrAlreadyDecided
 	}
 	i.pending.resolve(pendingID, allowed)
+	i.mu.RLock()
+	hook := i.onDecide
+	i.mu.RUnlock()
+	if hook != nil {
+		hook(pendingID, allowed, reason)
+	}
 	return nil
 }

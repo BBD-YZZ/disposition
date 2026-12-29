@@ -40,6 +40,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { api } from "@/lib/api";
 import type { LLMProfile, Task } from "@/lib/types";
 
+import { AttackChainTab } from "./_tabs/attack-chain-tab";
 import { AssetsTab } from "./_tabs/assets-tab";
 import { BroadcastTab } from "./_tabs/broadcast-tab";
 import { CoverageGraphTab } from "./_tabs/coverage-graph-tab";
@@ -55,6 +56,7 @@ const TABS = [
   { value: "sessions", label: "任务会话" },
   { value: "overview", label: "任务总览" },
   { value: "graph", label: "探索链路" },
+  { value: "attackchain", label: "攻击链路" },
   { value: "broadcast", label: "任务播报" },
   { value: "findings", label: "漏洞发现" },
   { value: "retests", label: "漏洞复测" },
@@ -63,6 +65,19 @@ const TABS = [
   { value: "intercept", label: "拦截审批" },
   { value: "report", label: "任务报告" },
 ];
+
+// 编排任务（对话页「计划执行 / 专家协作」自动创建的任务）在部分单兵流水线页签为空属正常，
+// 给出明确说明，避免被误认为功能故障。
+function isOrchestrationTaskName(name?: string): boolean {
+  return !!name && name.startsWith("对话编排");
+}
+
+const ORCH_TAB_NOTES: Record<string, string> = {
+  graph: "编排任务的探索链路展示计划步骤与协作子角色节点；不会产生单兵流水线的 intent/worker 节点。",
+  coverage: "覆盖图谱依赖单兵任务的资产覆盖度流程，编排任务通常为空，属正常现象。",
+  retests: "漏洞复测需在单兵任务流水线中触发；编排任务暂不提供复测流程。",
+  intercept: "编排的计划步骤/子代理触发需人工确认的工具时，审批记录按任务归档到这里（需在系统设置把审批作用域设为「仅对话」或「对话与后台任务」）；没有记录时为空属正常。",
+};
 
 function taskProfileIDs(task: Task): string[] {
   if (task.llm_profile_ids && task.llm_profile_ids.length > 0) {
@@ -477,6 +492,11 @@ function TaskDetailInner() {
 
       {/* Tab content */}
       <div className="flex-1 p-4 lg:p-6">
+        {isOrchestrationTaskName(task?.name) && ORCH_TAB_NOTES[tab] && (
+          <div className="mb-3 rounded-md border border-border/50 bg-muted/30 px-3 py-2 text-[12px] leading-relaxed text-muted-foreground">
+            {ORCH_TAB_NOTES[tab]}
+          </div>
+        )}
         <TabsContent value="sessions" className="mt-0">
           <SessionsTab taskId={id} onTaskWindowSaved={applySavedRunWindow} />
         </TabsContent>
@@ -485,6 +505,9 @@ function TaskDetailInner() {
         </TabsContent>
         <TabsContent value="graph" className="mt-0">
           <GraphTab taskId={id} />
+        </TabsContent>
+        <TabsContent value="attackchain" className="mt-0">
+          <AttackChainTab taskId={id} />
         </TabsContent>
         <TabsContent value="broadcast" className="mt-0">
           <BroadcastTab taskId={id} />
@@ -499,7 +522,11 @@ function TaskDetailInner() {
           <AssetsTab key={id} taskId={id} />
         </TabsContent>
         <TabsContent value="coverage" className="mt-0">
-          <CoverageGraphTab taskId={id} coverageEnabled={task?.coverage_enabled !== false} />
+          <CoverageGraphTab
+            taskId={id}
+            taskName={task?.name || task?.description || task?.goal}
+            coverageEnabled={task?.coverage_enabled !== false}
+          />
         </TabsContent>
         <TabsContent value="intercept" className="mt-0">
           <InterceptTab taskId={id} />

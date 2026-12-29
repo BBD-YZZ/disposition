@@ -954,8 +954,8 @@ ALTER TABLE agents ADD COLUMN IF NOT EXISTS trigger_merge_mode   TEXT    NOT NUL
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS trigger_max_parallel INTEGER NOT NULL DEFAULT 5;
 -- per-agent LLM 绑定(agent 级默认模型):列自初版即在上方 CREATE 中,此 ALTER 仅为极旧库兜底(幂等)。
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS llm_profile_id BIGINT REFERENCES llm_profiles(id) ON DELETE SET NULL;
--- run_seconds 单次 run 墙钟默认 600→1200:只改列默认(影响将来新插入的行),不动旧库存量行。
-ALTER TABLE agents ALTER COLUMN run_seconds SET DEFAULT 1200;
+-- run_seconds 单次 run 墙钟默认 600→1200→3600:只改列默认(影响将来新插入的行),不动旧库存量行。
+ALTER TABLE agents ALTER COLUMN run_seconds SET DEFAULT 3600;
 CREATE INDEX IF NOT EXISTS idx_agents_llm_profile ON agents(llm_profile_id) WHERE llm_profile_id IS NOT NULL;
 DROP TRIGGER IF EXISTS trg_agents_upd ON agents;
 CREATE TRIGGER trg_agents_upd BEFORE UPDATE ON agents
@@ -1122,6 +1122,36 @@ CREATE TABLE IF NOT EXISTS conversations (
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
+-- 执行引擎模式：single=现有单兵执行（默认）；plan_execute/supervisor=多 Agent 编排（编排器接入后生效）。
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'single';
+-- 并行派发开关：supervisor 模式下允许主管一轮同时派发多个互不依赖的子任务（默认关闭，成本更高）。
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS parallel_subagents BOOLEAN NOT NULL DEFAULT false;
+-- 从零上下文（仅 supervisor）：隔离项目 key/工作区，忽略历史项目事实、历史产物与跨任务漏洞查询。
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS fresh_context BOOLEAN NOT NULL DEFAULT false;
+
+-- 会话事实黑板：已确认事实 / 资产与漏洞 / 排除项 / 未决问题。
+-- 每轮把黑板摘要注入输入，长会话被压缩后仍能守住早期结论与关键约束。
+CREATE TABLE IF NOT EXISTS conversation_facts (
+    id              BIGSERIAL PRIMARY KEY,
+    conversation_id BIGINT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL DEFAULT 'fact',   -- fact|asset|vuln|exclusion|open
+    text            TEXT NOT NULL,
+    source          TEXT NOT NULL DEFAULT 'manual', -- manual|auto
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_conversation_facts_conv ON conversation_facts(conversation_id, id);
+
+-- 压缩前快照索引：记录每次落盘的 transcript 副本，便于回溯原始上下文。
+CREATE TABLE IF NOT EXISTS conversation_snapshots (
+    id              BIGSERIAL PRIMARY KEY,
+    conversation_id BIGINT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    session_id      TEXT NOT NULL,
+    path            TEXT NOT NULL,
+    bytes           BIGINT NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_conversation_snapshots_conv ON conversation_snapshots(conversation_id, id);
 CREATE INDEX IF NOT EXISTS idx_conversations_llm_profile ON conversations(llm_profile_id) WHERE llm_profile_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_conversations_pinned ON conversations(pinned_at DESC) WHERE pinned_at IS NOT NULL;
 DROP TRIGGER IF EXISTS trg_conversations_upd ON conversations;
@@ -1152,6 +1182,185 @@ CREATE TABLE IF NOT EXISTS conversation_activities (
 CREATE INDEX IF NOT EXISTS idx_conv_act ON conversation_activities(conversation_id, id);
 CREATE INDEX IF NOT EXISTS idx_conv_act_tool_call ON conversation_activities(conversation_id, tool_use_id, id)
   WHERE kind IN ('tool_use', 'tool_result');
+-- 事件泳道：main=主线程，plan:<n>/sub:<role>:<n>=编排子任务。写入时由 worker 前缀派生，
+-- 前端按 lane 折叠展示，避免子任务步骤淹没主 transcript。
+ALTER TABLE conversation_activities ADD COLUMN IF NOT EXISTS lane TEXT;
+-- 历史事件回填（幂等）：lane 为空的行按 worker 前缀派生，其余归主线程。
+UPDATE conversation_activities SET lane = CASE
+    WHEN worker LIKE 'plan:%' OR worker LIKE 'sub:%' THEN worker
+    ELSE 'main'
+  END
+  WHERE lane IS NULL;
+
+-- 计划执行（mode=plan_execute）：一个会话一份计划 + 有序步骤，供编排器与前端计划卡片读取。
+CREATE TABLE IF NOT EXISTS conversation_plans (
+    id              BIGSERIAL PRIMARY KEY,
+    conversation_id BIGINT NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
+    goal            TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'running',
+    error           TEXT,
+    iterations      INTEGER NOT NULL DEFAULT 0,
+    max_iterations  INTEGER NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE conversation_plans ADD COLUMN IF NOT EXISTS iterations INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE conversation_plans ADD COLUMN IF NOT EXISTS max_iterations INTEGER NOT NULL DEFAULT 0;
+DROP TRIGGER IF EXISTS trg_conversation_plans_upd ON conversation_plans;
+CREATE TRIGGER trg_conversation_plans_upd BEFORE UPDATE ON conversation_plans
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS conversation_plan_steps (
+    id          BIGSERIAL PRIMARY KEY,
+    plan_id     BIGINT NOT NULL REFERENCES conversation_plans(id) ON DELETE CASCADE,
+    idx         INTEGER NOT NULL,
+    title       TEXT NOT NULL DEFAULT '',
+    task        TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'pending',
+    result      TEXT,
+    error       TEXT,
+    started_at  TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ,
+    UNIQUE (plan_id, idx)
+);
+
+-- 专家协作（mode=supervisor）：每次派发给内置子角色的运行记录，供审计与前端泳道。
+CREATE TABLE IF NOT EXISTS conversation_subagents (
+    id              BIGSERIAL PRIMARY KEY,
+    conversation_id BIGINT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    turn_seq        INTEGER NOT NULL DEFAULT 0,
+    role            TEXT NOT NULL,
+    task            TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'running',
+    result          TEXT,
+    error           TEXT,
+    started_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at     TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_conv_subagents ON conversation_subagents(conversation_id, id);
+
+-- 项目级事实黑板（编排会话共享；project_key 通常是目标 IP/域名）。
+CREATE TABLE IF NOT EXISTS conversation_project_keys (
+    conversation_id BIGINT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    project_key     TEXT NOT NULL,
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS project_facts (
+    id                     BIGSERIAL PRIMARY KEY,
+    project_key            TEXT NOT NULL,
+    fact_key               TEXT NOT NULL,
+    category               TEXT NOT NULL DEFAULT '',
+    summary                TEXT NOT NULL DEFAULT '',
+    body                   TEXT NOT NULL DEFAULT '',
+    confidence             TEXT NOT NULL DEFAULT 'confirmed',
+    links                  JSONB NOT NULL DEFAULT '[]',
+    source_conversation_id BIGINT,
+    source_task_id         BIGINT,
+    created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (project_key, fact_key)
+);
+CREATE INDEX IF NOT EXISTS idx_project_facts_key ON project_facts(project_key, updated_at DESC);
+-- 置顶标记：项目黑板索引优先展示高价值事实；旧库用 ALTER 幂等补列。
+ALTER TABLE project_facts ADD COLUMN IF NOT EXISTS pinned BOOLEAN NOT NULL DEFAULT false;
+
+-- 项目事实关系边（独立于 project_facts.links JSONB，便于入边/出边检索与类型约束）。
+CREATE TABLE IF NOT EXISTS project_fact_edges (
+    id                     BIGSERIAL PRIMARY KEY,
+    project_key            TEXT NOT NULL,
+    source_fact_key        TEXT NOT NULL,
+    target_fact_key        TEXT NOT NULL,
+    edge_type              TEXT NOT NULL CHECK (edge_type IN ('discovered_on','leads_to','enables','depends_on','exploits','contains','part_of','supports')),
+    confidence             TEXT NOT NULL DEFAULT 'confirmed',
+    source_conversation_id BIGINT,
+    created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (project_key, source_fact_key, target_fact_key, edge_type),
+    CHECK (source_fact_key <> target_fact_key)
+);
+CREATE INDEX IF NOT EXISTS idx_project_fact_edges_source ON project_fact_edges(project_key, source_fact_key);
+CREATE INDEX IF NOT EXISTS idx_project_fact_edges_target ON project_fact_edges(project_key, target_fact_key);
+
+-- 编排证据清单（计划步骤/协作子角色工作目录里真实落盘的文件），供汇总与 Finalization Gate 核对。
+CREATE TABLE IF NOT EXISTS orchestration_evidence (
+    id              BIGSERIAL PRIMARY KEY,
+    conversation_id BIGINT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    task_id         BIGINT,
+    source_type     TEXT NOT NULL DEFAULT '',
+    source_ref      TEXT NOT NULL DEFAULT '',
+    file_path       TEXT NOT NULL DEFAULT '',
+    size_bytes      BIGINT NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (conversation_id, source_type, source_ref, file_path)
+);
+CREATE INDEX IF NOT EXISTS idx_orch_evidence_conv ON orchestration_evidence(conversation_id);
+
+-- 专家协作自定义角色（内置角色在代码中，本表只存用户新增/覆盖的非内置角色）。
+CREATE TABLE IF NOT EXISTS orchestration_roles (
+    key           TEXT PRIMARY KEY,
+    label         TEXT NOT NULL DEFAULT '',
+    description   TEXT NOT NULL DEFAULT '',
+    prompt        TEXT NOT NULL DEFAULT '',
+    allowed_tools JSONB NOT NULL DEFAULT '[]',
+    max_turns     INTEGER NOT NULL DEFAULT 0,
+    enabled       BOOLEAN NOT NULL DEFAULT true,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- 自定义角色工具黑名单（白名单为空时只靠黑名单剔除危险工具；旧库幂等补列）。
+ALTER TABLE orchestration_roles ADD COLUMN IF NOT EXISTS denied_tools JSONB NOT NULL DEFAULT '[]';
+DROP TRIGGER IF EXISTS trg_orchestration_roles_upd ON orchestration_roles;
+CREATE TRIGGER trg_orchestration_roles_upd BEFORE UPDATE ON orchestration_roles
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- 工作流（固定剧本）：可复用节点图（start/agent/tool/condition/hitl/output/end）+ 运行记录。
+-- 节点引擎在 workflow/ 包；单兵与编排路径不受影响，只有用户主动发起工作流运行才会写入这里。
+CREATE TABLE IF NOT EXISTS workflows (
+    id          BIGSERIAL PRIMARY KEY,
+    name        TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    enabled     BOOLEAN NOT NULL DEFAULT true,
+    version     INTEGER NOT NULL DEFAULT 1,
+    graph       JSONB NOT NULL DEFAULT '{"nodes":[],"edges":[]}',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS workflow_runs (
+    id               TEXT PRIMARY KEY,
+    workflow_id      BIGINT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    workflow_version INTEGER NOT NULL DEFAULT 1,
+    -- running | awaiting_hitl | completed | failed | rejected | cancelled | interrupted
+    status           TEXT NOT NULL DEFAULT 'running',
+    inputs           JSONB NOT NULL DEFAULT '{}',
+    outputs          JSONB NOT NULL DEFAULT '{}',
+    node_runs        JSONB NOT NULL DEFAULT '[]',
+    metrics          JSONB NOT NULL DEFAULT '{}',
+    pending_hitl     JSONB,
+    error            TEXT NOT NULL DEFAULT '',
+    started_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at      TIMESTAMPTZ
+);
+ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS metrics JSONB NOT NULL DEFAULT '{}';
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_wf ON workflow_runs(workflow_id, started_at DESC);
+
+-- 工作流触发器：绑定到工作流的定时触发与事件触发（发现漏洞 / 新建任务）。
+CREATE TABLE IF NOT EXISTS workflow_triggers (
+    id                 BIGSERIAL PRIMARY KEY,
+    workflow_id        BIGINT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    enabled            BOOLEAN NOT NULL DEFAULT true,
+    interval_sec       INTEGER NOT NULL DEFAULT 0,
+    interval_message   TEXT NOT NULL DEFAULT '',
+    on_finding         BOOLEAN NOT NULL DEFAULT false,
+    finding_message    TEXT NOT NULL DEFAULT '',
+    on_task_create     BOOLEAN NOT NULL DEFAULT false,
+    task_create_message TEXT NOT NULL DEFAULT '',
+    last_fire          TIMESTAMPTZ,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_triggers_wf ON workflow_triggers(workflow_id);
+CREATE INDEX IF NOT EXISTS idx_workflow_triggers_enabled ON workflow_triggers(enabled) WHERE enabled;
 
 -- =====================================================================
 -- J. Agent 触发器
@@ -1240,6 +1449,9 @@ ALTER TABLE intercept_pending ADD COLUMN IF NOT EXISTS audit JSONB;
 ALTER TABLE intercept_pending ADD COLUMN IF NOT EXISTS decision_source TEXT NOT NULL DEFAULT '';
 UPDATE intercept_pending SET decision_source=CASE WHEN rule_id IS NOT NULL THEN 'rule'
  WHEN reason LIKE '[模型]%' THEN 'model' ELSE 'unknown' END WHERE decision_source='';
+-- 工作流人工审批（HITL）登记到全局审批中心时记录来源运行；普通工具审批此列为 NULL。
+ALTER TABLE intercept_pending ADD COLUMN IF NOT EXISTS workflow_run_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_intercept_pending_wf_run ON intercept_pending(workflow_run_id) WHERE workflow_run_id IS NOT NULL;
 
 -- =====================================================================
 -- L. 漏洞发现持久化
@@ -1282,6 +1494,21 @@ CREATE INDEX IF NOT EXISTS idx_findings_time ON findings(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_findings_status ON findings(status, created_at DESC);
 -- 「按资产」视图靠 asset_ids @> '[<id>]' 反查发现,没有这个 GIN 索引就是全表扫。
 CREATE INDEX IF NOT EXISTS idx_findings_asset_ids ON findings USING GIN(asset_ids jsonb_path_ops);
+-- 历史发现模糊检索(M8-B)。扩展/索引装不上都不该阻塞启动:整段包在 DO 块里,失败只留
+-- NOTICE,检索侧探测 pg_extension 后自动降级为 ILIKE(功能不变,只是没有相似度排序)。
+DO $$
+BEGIN
+    BEGIN
+        CREATE EXTENSION IF NOT EXISTS pg_trgm;
+    EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'pg_trgm 不可用(%),历史发现检索降级为 ILIKE', SQLERRM;
+        RETURN;
+    END;
+    CREATE INDEX IF NOT EXISTS idx_findings_trgm ON findings
+        USING GIN((COALESCE(name, '') || ' ' || vulnclass || ' ' || summary) gin_trgm_ops);
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'idx_findings_trgm 创建失败(%),检索仍可用但走顺序扫描', SQLERRM;
+END $$;
 
 -- 手动复测属于独立会话；结论与原漏洞处置状态分开保存。
 CREATE TABLE IF NOT EXISTS finding_retests (
@@ -1490,14 +1717,15 @@ CREATE TRIGGER trg_task_intercept_rules_upd BEFORE UPDATE ON task_intercept_rule
 CREATE TABLE IF NOT EXISTS notification_channels (
     id           BIGSERIAL PRIMARY KEY,
     name         TEXT NOT NULL,
-    -- dingtalk 钉钉 / feishu 飞书 / wecom 企业微信 / webhook 通用 / telegram / email
+    -- dingtalk 钉钉 / feishu 飞书 / wecom 企业微信 / welink WeLink / webhook 通用 / telegram / email
     kind         TEXT NOT NULL,
     enabled      BOOLEAN NOT NULL DEFAULT true,
-    -- 凭据(明文存储，UI 掩码回显；见 server 侧 maskChannelSecrets)。六种渠道字段差异极大，
+    -- 凭据(明文存储，UI 掩码回显；见 server 侧 maskChannelSecrets)。各渠道字段差异极大，
     -- 统一 JSONB + Go 侧按 kind 严格校验，避免为每渠道加一堆 NULL 列：
     --   dingtalk {webhook,secret}
     --   feishu   {webhook,secret}
     --   wecom    {webhook}
+    --   welink   {webhook}
     --   webhook  {url,method,content_type,headers{},body_template}
     --   telegram {bot_token,chat_id,base_url}
     --   email    {host,port,username,password,from,to[],tls}
@@ -1573,3 +1801,129 @@ CREATE INDEX IF NOT EXISTS idx_notification_deliveries_batch
     ON notification_deliveries(batch_id) WHERE batch_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_notification_deliveries_channel
     ON notification_deliveries(channel_id, id DESC);
+
+-- =====================================================================
+-- K. 安全知识库 RAG：文档 → 分块 → 可选向量，检索日志
+-- =====================================================================
+-- 说明：不依赖 pgvector 扩展（部分部署环境装不上），向量以 BYTEA 存小端 float32，
+-- 检索时在 Go 侧计算余弦相似度并与关键词分数融合；未配置嵌入模型时纯关键词（BM25）检索照常可用。
+CREATE TABLE IF NOT EXISTS kb_documents (
+    id          BIGSERIAL PRIMARY KEY,
+    title       TEXT NOT NULL,
+    category    TEXT NOT NULL DEFAULT '',
+    tags        JSONB NOT NULL DEFAULT '[]',
+    content     TEXT NOT NULL,
+    char_count  INTEGER NOT NULL DEFAULT 0,
+    chunk_count INTEGER NOT NULL DEFAULT 0,
+    enabled     BOOLEAN NOT NULL DEFAULT true,
+    embed_model TEXT NOT NULL DEFAULT '',
+    indexed_at  TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_kb_documents_category ON kb_documents(lower(category));
+DROP TRIGGER IF EXISTS trg_kb_documents_upd ON kb_documents;
+CREATE TRIGGER trg_kb_documents_upd BEFORE UPDATE ON kb_documents
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS kb_chunks (
+    id          BIGSERIAL PRIMARY KEY,
+    document_id BIGINT NOT NULL REFERENCES kb_documents(id) ON DELETE CASCADE,
+    chunk_index INTEGER NOT NULL,
+    heading     TEXT NOT NULL DEFAULT '',
+    content     TEXT NOT NULL,
+    embedding   BYTEA,
+    embed_model TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_kb_chunks_document ON kb_chunks(document_id, chunk_index);
+
+-- 检索日志：用于页面展示最近检索与调试「为什么没命中」。
+CREATE TABLE IF NOT EXISTS kb_search_logs (
+    id         BIGSERIAL PRIMARY KEY,
+    query      TEXT NOT NULL,
+    category   TEXT NOT NULL DEFAULT '',
+    top_k      INTEGER NOT NULL DEFAULT 5,
+    hit_count  INTEGER NOT NULL DEFAULT 0,
+    top_score  DOUBLE PRECISION NOT NULL DEFAULT 0,
+    mode       TEXT NOT NULL DEFAULT '', -- lexical | hybrid
+    latency_ms INTEGER NOT NULL DEFAULT 0,
+    source     TEXT NOT NULL DEFAULT '', -- ui | tool | auto
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_kb_search_logs_created ON kb_search_logs(created_at DESC);
+
+-- ============================================================================
+-- 漏洞情报（NVD / CISA KEV / PoC 聚合）：供编排与专家协作查询的只读事实层。
+-- 与对话/知识库/任务表隔离；同步只写这些表，不会影响单兵或已有会话数据。
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS vuln_cves (
+    cve_id          TEXT PRIMARY KEY,
+    source          TEXT NOT NULL DEFAULT 'nvd',
+    title           TEXT NOT NULL DEFAULT '',
+    description     TEXT NOT NULL DEFAULT '',
+    severity        TEXT NOT NULL DEFAULT 'UNKNOWN',
+    cvss_score      DOUBLE PRECISION,
+    cvss_vector     TEXT NOT NULL DEFAULT '',
+    published_at    TIMESTAMPTZ,
+    modified_at     TIMESTAMPTZ,
+    cpe_criteria    JSONB NOT NULL DEFAULT '[]'::jsonb,
+    refs            JSONB NOT NULL DEFAULT '[]'::jsonb,
+    cwes            TEXT[] NOT NULL DEFAULT '{}',
+    kev             BOOLEAN NOT NULL DEFAULT false,
+    kev_date_added  TIMESTAMPTZ,
+    synced_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_vuln_cves_published ON vuln_cves(published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_vuln_cves_kev ON vuln_cves(kev) WHERE kev = true;
+
+-- source 参与主键：NVD 与后续 GHSA 等第二来源各自维护区间行，互不覆盖。
+CREATE TABLE IF NOT EXISTS vuln_cpe_products (
+    cve_id              TEXT NOT NULL REFERENCES vuln_cves(cve_id) ON DELETE CASCADE,
+    source              TEXT NOT NULL DEFAULT 'nvd',
+    vendor              TEXT NOT NULL,
+    product             TEXT NOT NULL,
+    version_start_incl  TEXT,
+    version_start_excl  TEXT,
+    version_end_incl    TEXT,
+    version_end_excl    TEXT,
+    PRIMARY KEY (cve_id, source, vendor, product)
+);
+CREATE INDEX IF NOT EXISTS idx_vuln_cpe_products_product ON vuln_cpe_products (lower(product));
+CREATE INDEX IF NOT EXISTS idx_vuln_cpe_products_vendor ON vuln_cpe_products (lower(vendor));
+
+-- 资产指纹 → 已知漏洞命中（平台级派生表，不写任务探索图，单兵上下文零变化）。
+CREATE TABLE IF NOT EXISTS vuln_asset_matches (
+    asset_id    BIGINT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    cve_id      TEXT NOT NULL REFERENCES vuln_cves(cve_id) ON DELETE CASCADE,
+    product     TEXT NOT NULL DEFAULT '',
+    technology  TEXT NOT NULL DEFAULT '',
+    matched_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (asset_id, cve_id)
+);
+CREATE INDEX IF NOT EXISTS idx_vuln_asset_matches_cve ON vuln_asset_matches(cve_id);
+
+CREATE TABLE IF NOT EXISTS vuln_pocs (
+    id          BIGSERIAL PRIMARY KEY,
+    cve_id      TEXT NOT NULL,
+    source      TEXT NOT NULL DEFAULT 'github',
+    url         TEXT NOT NULL,
+    title       TEXT NOT NULL DEFAULT '',
+    kind        TEXT NOT NULL DEFAULT 'poc',
+    stars       INTEGER NOT NULL DEFAULT 0,
+    synced_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (source, url)
+);
+CREATE INDEX IF NOT EXISTS idx_vuln_pocs_cve ON vuln_pocs(cve_id, stars DESC);
+
+CREATE TABLE IF NOT EXISTS vuln_sync_state (
+    source       TEXT PRIMARY KEY,
+    last_sync_at TIMESTAMPTZ,
+    cursor       TEXT NOT NULL DEFAULT '',
+    total_synced BIGINT NOT NULL DEFAULT 0,
+    last_error   TEXT NOT NULL DEFAULT '',
+    enabled      BOOLEAN NOT NULL DEFAULT true,
+    page_cursor  TEXT NOT NULL DEFAULT '',
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);

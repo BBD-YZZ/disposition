@@ -26,6 +26,14 @@ import type {
   CompanyScopeMutation,
   CompanyScopeRule,
   Conversation,
+  ConversationFact,
+  ConversationPlan,
+  ConversationSubAgent,
+  OrchestrationRole,
+  OrchestrationRoleInput,
+  ObservabilityMetrics,
+  AttackChainPromoteResult,
+  AttackChainReport,
   ConvTokenSummary,
   CoverageAssetRefs,
   CoverageGraphData,
@@ -57,6 +65,7 @@ import type {
   FindingTraffic,
   FindingTrafficDetail,
   IntentAsset,
+  InterceptAction,
   InterceptApprovalFilter,
   InterceptApprovalRow,
   InterceptDetail,
@@ -64,7 +73,15 @@ import type {
   InterceptRule,
   JudgeConfig,
   JudgeUsage,
+  KnowledgeDocument,
+  KnowledgeDocumentDetail,
+  KnowledgeEmbedSettings,
+  KnowledgeOverview,
+  KnowledgeReindexAllResult,
+  KnowledgeSearchLog,
+  KnowledgeSearchResponse,
   LLMPoolStatus,
+  LLMPricingConfig,
   LLMProfile,
   LLMRecordDetail,
   LLMRecordItem,
@@ -85,6 +102,7 @@ import type {
   Settings,
   Severity,
   SkillCall,
+  SkillCatalog,
   SkillItem,
   SSProject,
   SSTask,
@@ -113,8 +131,20 @@ import type {
   TrafficResp,
   UpdateCheck,
   UsageStats,
+  VulnIntelAssetMatch,
+  VulnIntelConfigInput,
+  VulnIntelProbeResponse,
+  VulnIntelStatus,
   WorkspaceFile,
   WorkspaceListing,
+  WorkflowDraft,
+  WorkflowDryRunResult,
+  WorkflowGraph,
+  WorkflowRun,
+  WorkflowSummary,
+  WorkflowToolOption,
+  WorkflowTrigger,
+  WorkflowTriggerInput,
 } from "@/lib/types";
 
 import { clearSessionCookie } from "./auth-cookie";
@@ -889,12 +919,13 @@ export const api = {
       assets: r.assets ?? {},
     }));
   },
-  activity: (task?: string, opts?: { intent?: string; since?: number; limit?: number }) => {
+  activity: (task?: string, opts?: { intent?: string; since?: number; limit?: number; tail?: boolean }) => {
     const q = new URLSearchParams();
     if (task) q.set("task", task);
     if (opts?.intent) q.set("intent", opts.intent);
     if (opts?.since) q.set("since", String(opts.since));
     if (opts?.limit) q.set("limit", String(opts.limit));
+    if (opts?.tail) q.set("tail", "1");
     return get<{ items: Activity[]; cursor: number }>(`/exploration/activity?${q.toString()}`).then((r) => ({
       items: arr(r.items),
       cursor: r.cursor ?? 0,
@@ -1039,6 +1070,16 @@ export const api = {
     if (!r.ok) throw new Error(`report: ${r.status}`);
     return r.text();
   },
+  // 把页面正在展示的报告 Markdown 交给后端渲染成真正的 .docx（Word 导出）。
+  reportDocx: async (payload: { title: string; markdown: string }) => {
+    const r = await fetch("/api/report-docx", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) throw new Error(`report-docx: ${r.status}`);
+    return r.blob();
+  },
   chatMentions: (kind: string, query: string, signal?: AbortSignal, cursor = "") =>
     http<{ items: ChatMention[]; next_cursor?: string }>(
       `/chat/mentions?${new URLSearchParams({ kind, q: query, cursor })}`,
@@ -1170,12 +1211,51 @@ export const api = {
     patch<{ ok: boolean }>(`/agents/${key}`, { name, description }),
   deleteAgent: (key: string) => del<{ deleted: string }>(`/agents/${key}`),
 
+  // ---- 专家协作角色注册表（内置 + 自定义） ----
+  orchestrationRoles: () => get<{ roles: OrchestrationRole[] }>("/orchestration/roles").then((r) => arr(r.roles)),
+  saveOrchestrationRole: (role: OrchestrationRoleInput) => post<{ ok: boolean; key: string }>("/orchestration/roles", role),
+  deleteOrchestrationRole: (key: string) => del<{ ok: boolean }>(`/orchestration/roles/${key}`),
+
+  // ---- 观测与成本看板 ----
+  observabilityMetrics: () => get<ObservabilityMetrics>("/observability/metrics"),
+  attackChain: (taskId: string) => get<AttackChainReport>(`/attackchain?task=${encodeURIComponent(taskId)}`),
+  promoteAttackChain: (taskId: string) =>
+    post<AttackChainPromoteResult>(`/tasks/${encodeURIComponent(taskId)}/attackchain/promote`, {}),
+
   // ---- conversations (chat page) ----
   conversations: () => get<{ conversations: Conversation[] }>("/conversations").then((r) => arr(r.conversations)),
-  createConversation: (agent_key: string, title = "", llm_profile_id?: number | null) =>
-    post<Conversation>("/conversations", { agent_key, title, llm_profile_id: llm_profile_id ?? null }),
-  updateConversation: (id: number, input: { title?: string; pinned?: boolean }) =>
-    patch<Conversation>(`/conversations/${id}`, input),
+  createConversation: (
+    agent_key: string,
+    title = "",
+    llm_profile_id?: number | null,
+    mode: "single" | "plan_execute" | "supervisor" = "single",
+  ) =>
+    post<Conversation>("/conversations", { agent_key, title, llm_profile_id: llm_profile_id ?? null, mode }),
+  updateConversation: (
+    id: number,
+    input: {
+      title?: string;
+      pinned?: boolean;
+      mode?: "single" | "plan_execute" | "supervisor";
+      parallel_subagents?: boolean;
+      fresh_context?: boolean;
+    },
+  ) => patch<Conversation>(`/conversations/${id}`, input),
+
+  // 会话事实黑板（M6）：手动增删改 + 只读拉取。
+  conversationFacts: async (id: number) => ((await get<{ facts: ConversationFact[] | null }>(`/conversations/${id}/facts`)).facts ?? []),
+  addConversationFact: (id: number, input: { kind: string; text: string }) =>
+    post<ConversationFact>(`/conversations/${id}/facts`, input),
+  updateConversationFact: (id: number, fid: number, text: string) =>
+    patch<{ ok: boolean }>(`/conversations/${id}/facts/${fid}`, { text }),
+  deleteConversationFact: (id: number, fid: number) => del<{ ok: boolean }>(`/conversations/${id}/facts/${fid}`),
+  conversationPlan: (id: number) =>
+    get<{ plan: ConversationPlan | null }>(`/conversations/${id}/plan`).then((r) => r.plan),
+  conversationSubAgents: (id: number) =>
+    get<{ subagents: ConversationSubAgent[] }>(`/conversations/${id}/subagents`).then((r) => arr(r.subagents)),
+  retryConversationSubAgents: (id: number) =>
+    post<{ status: string; turn_seq: number }>(`/conversations/${id}/subagents/retry`, {}),
+  retryConversationPlan: (id: number) => post<{ status: string }>(`/conversations/${id}/plan/retry`, {}),
   renameConversation: (id: number, title: string) => patch<Conversation>(`/conversations/${id}`, { title }),
   pinConversation: (id: number, pinned: boolean) => patch<Conversation>(`/conversations/${id}`, { pinned }),
   updateConversationProfile: (id: number, llm_profile_id: number | null) =>
@@ -1315,7 +1395,12 @@ export const api = {
     }>("/sync/scopesentry/sync", body),
 
   // ---- skills (文件系统) ----
-  skills: () => get<{ skills: SkillItem[] }>("/skills").then((r) => arr(r.skills)),
+  // catalog（M9-A）= 每轮技能目录占用：chars/budget/是否已退化为纯名称。
+  skills: () =>
+    get<{ skills: SkillItem[]; catalog?: SkillCatalog | null }>("/skills").then((r) => ({
+      skills: arr(r.skills),
+      catalog: r.catalog ?? null,
+    })),
   createSkill: (s: {
     name: string;
     description: string;
@@ -1368,6 +1453,20 @@ export const api = {
 
   // ---- intercept rules ----
   interceptRules: () => get<{ rules: InterceptRule[] }>("/intercept/rules").then((r) => arr(r.rules)),
+  interceptTestRule: (input: { tool_name: string; tool_input: unknown }) =>
+    post<{
+      tool_name: string;
+      matched: boolean;
+      decision?: {
+        rule_id?: number;
+        rule_name?: string;
+        action?: InterceptAction;
+        message?: string;
+        timeout_enabled?: boolean;
+        timeout_seconds?: number;
+        timeout_action?: string;
+      };
+    }>("/intercept/rules/test", input),
   createInterceptRule: (rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>
     post<InterceptRule>("/intercept/rules", rule),
   updateInterceptRule: (id: number, rule: Omit<InterceptRule, "id" | "created_at" | "updated_at">) =>
@@ -1470,6 +1569,92 @@ export const api = {
   // per-agent 绑定 / 轮询 / 中断消耗都覆盖）。
   tokensByModel: (task: string) =>
     get<{ models: ModelTokenStat[] }>(`/llm/records/by-model?task=${encodeURIComponent(task)}`),
+
+  // ---- knowledge（安全知识库 RAG：文档 / 分块 / 混合检索 / 检索日志） ----
+  knowledge: (category = "") =>
+    get<KnowledgeOverview>(`/knowledge${category ? `?category=${encodeURIComponent(category)}` : ""}`),
+  knowledgeDocument: (id: number) => get<KnowledgeDocumentDetail>(`/knowledge/documents/${id}`),
+  createKnowledgeDocument: (input: {
+    title: string;
+    category?: string;
+    tags?: string[];
+    content: string;
+    enabled?: boolean;
+  }) => post<{ document: KnowledgeDocument; embed_error?: string }>("/knowledge/documents", input),
+  updateKnowledgeDocument: (
+    id: number,
+    input: { title: string; category?: string; tags?: string[]; content: string; enabled?: boolean },
+  ) => put<{ document: KnowledgeDocument; embed_error?: string }>(`/knowledge/documents/${id}`, input),
+  deleteKnowledgeDocument: (id: number) => del<{ deleted: boolean }>(`/knowledge/documents/${id}`),
+  toggleKnowledgeDocument: (id: number, enabled: boolean) =>
+    post<{ ok: boolean; enabled: boolean }>(`/knowledge/documents/${id}/toggle`, { enabled }),
+  reindexKnowledgeDocument: (id: number) =>
+    post<{ document: KnowledgeDocument; embed_error?: string }>(`/knowledge/documents/${id}/reindex`, {}),
+  reindexAllKnowledge: () => post<KnowledgeReindexAllResult>("/knowledge/reindex", {}),
+  searchKnowledge: (input: { query: string; category?: string; top_k?: number; min_score?: number }) =>
+    post<KnowledgeSearchResponse>("/knowledge/search", input),
+  knowledgeLogs: (limit = 20) =>
+    get<{ logs: KnowledgeSearchLog[] }>(`/knowledge/logs?limit=${limit}`).then((r) => arr(r.logs)),
+  knowledgeSettings: () => get<KnowledgeEmbedSettings>("/knowledge/settings"),
+  saveKnowledgeSettings: (input: { base_url: string; model: string; api_key?: string; clear_api_key?: boolean }) =>
+    put<KnowledgeEmbedSettings>("/knowledge/settings", input),
+  testKnowledgeEmbedding: () =>
+    post<{ ok: boolean; model: string; dim: number; latency_ms: number }>("/knowledge/settings/test", {}),
+
+  // ---- workflows（固定剧本：节点图定义 + 运行 / HITL） ----
+  workflows: () => get<{ workflows: WorkflowSummary[] }>("/workflows").then((r) => arr(r.workflows)),
+  workflow: (id: number) => get<WorkflowSummary>(`/workflows/${id}`),
+  createWorkflow: (input: { name: string; description?: string; enabled?: boolean; graph: WorkflowGraph }) =>
+    post<WorkflowSummary>("/workflows", input),
+  updateWorkflow: (
+    id: number,
+    input: { name: string; description?: string; enabled?: boolean; graph: WorkflowGraph },
+  ) => put<WorkflowSummary>(`/workflows/${id}`, input),
+  deleteWorkflow: (id: number) => del<{ deleted: boolean }>(`/workflows/${id}`),
+  toggleWorkflow: (id: number, enabled: boolean) =>
+    post<{ ok: boolean; enabled: boolean }>(`/workflows/${id}/toggle`, { enabled }),
+  validateWorkflow: (graph: WorkflowGraph) =>
+    post<{ valid: boolean; error?: string }>("/workflows/validate", { graph }),
+  draftWorkflow: (prompt: string, useLLM = false) =>
+    post<WorkflowDraft>("/workflows/draft", { prompt, use_llm: useLLM }),
+  dryRunWorkflow: (graph: WorkflowGraph, inputs?: Record<string, unknown>) =>
+    post<WorkflowDryRunResult>("/workflows/dry-run", { graph, inputs }),
+  llmPricing: () => get<LLMPricingConfig>("/llm/pricing"),
+  saveLLMPricing: (cfg: LLMPricingConfig) => put<LLMPricingConfig>("/llm/pricing", cfg),
+  workflowToolOptions: (agentKey = "auto") =>
+    get<{ agent_key: string; tools: WorkflowToolOption[] }>(
+      `/workflows/tool-options?agent_key=${encodeURIComponent(agentKey)}`,
+    ).then((r) => arr(r.tools)),
+  workflowTriggers: (id: number) =>
+    get<{ triggers: WorkflowTrigger[] }>(`/workflows/${id}/triggers`).then((r) => arr(r.triggers)),
+  createWorkflowTrigger: (id: number, input: WorkflowTriggerInput) =>
+    post<WorkflowTrigger>(`/workflows/${id}/triggers`, input),
+  updateWorkflowTrigger: (id: number, tid: number, input: WorkflowTriggerInput) =>
+    put<{ ok: boolean }>(`/workflows/${id}/triggers/${tid}`, input),
+  deleteWorkflowTrigger: (id: number, tid: number) =>
+    del<{ deleted: boolean }>(`/workflows/${id}/triggers/${tid}`),
+  startWorkflowRun: (id: number, input: { message: string; inputs?: Record<string, unknown> }) =>
+    post<{ run_id: string; status: string }>(`/workflows/${id}/runs`, input),
+  workflowRuns: (id: number, limit = 20) =>
+    get<{ runs: WorkflowRun[] }>(`/workflows/${id}/runs?limit=${limit}`).then((r) => arr(r.runs)),
+  workflowRun: (runId: string) => get<WorkflowRun>(`/workflow-runs/${encodeURIComponent(runId)}`),
+  decideWorkflowHitl: (runId: string, approved: boolean, comment = "") =>
+    post<{ ok: boolean }>(`/workflow-runs/${encodeURIComponent(runId)}/hitl`, { approved, comment }),
+  cancelWorkflowRun: (runId: string) =>
+    post<{ ok: boolean }>(`/workflow-runs/${encodeURIComponent(runId)}/cancel`, {}),
+
+  // ---- 漏洞情报（NVD / CISA KEV / GitHub PoC 只读事实层）----
+  vulnIntelStatus: () => get<VulnIntelStatus>("/vulnintel/status"),
+  vulnIntelAssetMatches: (limit = 50) =>
+    get<{ matches: VulnIntelAssetMatch[] }>(`/vulnintel/asset-matches?limit=${limit}`).then((r) =>
+      arr(r.matches),
+    ),
+  saveVulnIntelConfig: (input: VulnIntelConfigInput) =>
+    put<{ ok: boolean }>("/vulnintel/config", input),
+  syncVulnIntelNow: () => post<{ accepted: boolean }>("/vulnintel/sync", {}),
+  cancelVulnIntelSync: () => post<{ cancelling: boolean }>("/vulnintel/sync/cancel", {}),
+  probeVulnIntel: (proxy?: string) =>
+    post<VulnIntelProbeResponse>("/vulnintel/probe", proxy !== undefined ? { proxy } : {}),
 
   // ---- 一键更新 ----
   // 检查以后端为准：下载是后端做的，浏览器能连 GitHub 而服务器连不上的情况很常见

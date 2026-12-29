@@ -35,12 +35,21 @@ services:
       DISPOSITION_LLM_PROXY: ${DISPOSITION_LLM_PROXY:-}
       DISPOSITION_ZAP_ENABLED: ${DISPOSITION_ZAP_ENABLED:-true}
       DISPOSITION_BUNDLED_MCP_DEFAULTS: ${DISPOSITION_BUNDLED_MCP_DEFAULTS:-true}
+      DISPOSITION_REPORT_EVAL_ENABLED: ${DISPOSITION_REPORT_EVAL_ENABLED:-false}
+      DISPOSITION_PLAN_REPLAN: ${DISPOSITION_PLAN_REPLAN:-}
+      DISPOSITION_PLAN_LOOP_MAX_ITERATIONS: ${DISPOSITION_PLAN_LOOP_MAX_ITERATIONS:-}
+      DISPOSITION_PLAN_STEP_RETRY: ${DISPOSITION_PLAN_STEP_RETRY:-}
+      DISPOSITION_PLAN_STEP_TIMEOUT_MINUTES: ${DISPOSITION_PLAN_STEP_TIMEOUT_MINUTES:-}
+      DISPOSITION_SNAPSHOT_MIN_BYTES: ${DISPOSITION_SNAPSHOT_MIN_BYTES:-}
+      DISPOSITION_SKILL_INLINE_MAX: ${DISPOSITION_SKILL_INLINE_MAX:-}
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
     ports:
       - "8787:8787"
       - "127.0.0.1:8788:8788"
     volumes:
-      # 把数据目录（含 jwt.key、SQLite 等）绑定到项目根目录的 data/，
-      # 方便在宿主机直接查看/备份，容器重建也不丢。
+      # 把数据目录（JWT 密钥、任务工作目录、本地文件与部分本地加密密钥）绑定到项目根目录的 data/，
+      # 方便在宿主机直接查看/备份，容器重建也不丢；PostgreSQL 数据保存在 pgdata 卷。
       - ./data:/app/data
       # 把项目根目录的 skills 挂进容器（覆盖镜像内置的 /app/skills）；
       # 改 skill 无需重建镜像，容器读的就是宿主机这份。

@@ -108,13 +108,20 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
 		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input, "allowed")
 		return hook.Result{}
 	case "ask":
+		convID := intercept.ConvIDFromContext(ctx)
+		if !g.interceptor.AllowsAsk(convID) {
+			// M7-E: 审批作用域未覆盖本次调用（默认 scope=off，或 scope=chat 而这里是
+			// 后台任务）。此时阻塞只会让无人值守的每一步都等满超时再被拒，所以降级为
+			// 放行，但照常写一条 allowed 审计，规则命中记录仍可追溯。
+			g.interceptor.Log(ctx, convID, dec, ev.ToolName, ev.Input, "allowed")
+			return hook.Result{}
+		}
 		// If the worker context is already cancelled (task stopped / killed), block
 		// immediately without creating a pending record — avoids orphaned DB entries
 		// and makes execOne complete fast, reducing the race against drainSynthetic.
 		if ctx.Err() != nil {
 			return g.block(ev.ToolName, systemBlockMessage("工作已取消，平台安全管控阻止执行"), "")
 		}
-		convID := intercept.ConvIDFromContext(ctx)
 		if !g.interceptor.HandleAsk(ctx, convID, dec, ev.ToolName, ev.Input) {
 			return g.block(ev.ToolName, systemBlockMessage("人工审批未通过（用户拒绝或审批超时）"), "")
 		}

@@ -411,6 +411,7 @@ func TestChannelValidateReportsMissingFields(t *testing.T) {
 		{KindDingTalk, map[string]any{}, "Webhook"},
 		{KindFeishu, map[string]any{}, "Webhook"},
 		{KindWeCom, map[string]any{}, "Webhook"},
+		{KindWelink, map[string]any{}, "Webhook"},
 		{KindTelegram, map[string]any{}, "Bot Token"},
 		{KindTelegram, map[string]any{"bot_token": "t"}, "Chat ID"},
 		{KindEmail, map[string]any{}, "SMTP"},
@@ -465,8 +466,8 @@ func TestEmailSMTPErrorClassification(t *testing.T) {
 }
 
 func TestRegistryCoversAllKinds(t *testing.T) {
-	// 六个渠道缺一不可——少一个会在 UI 下拉里静默消失。
-	want := []string{KindDingTalk, KindEmail, KindFeishu, KindTelegram, KindWebhook, KindWeCom}
+	// 七个渠道缺一不可——少一个会在 UI 下拉里静默消失。
+	want := []string{KindDingTalk, KindEmail, KindFeishu, KindTelegram, KindWebhook, KindWeCom, KindWelink}
 	got := Kinds()
 	if len(got) != len(want) {
 		t.Fatalf("渠道数量应为 %d，得到 %d: %v", len(want), len(got), got)

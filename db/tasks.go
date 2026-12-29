@@ -284,6 +284,61 @@ INSERT INTO task_run_window_audit(task_id,revision,actor,next_window) VALUES ($1
 	return t, tx.Commit()
 }
 
+// AdoptAutoTaskForSpawn 把会话自动创建的占位任务接管为 spawn_task 真正要执行的任务：
+// 更新名称/描述/目标/超时/心跳、刷新来源关系与 LLM 链，并重写 exploration 的 origin fact。
+// 调用方负责校验该任务尚未启动过引擎（没有 goal/intent 节点）。
+func (d *DB) AdoptAutoTaskForSpawn(taskID int64, description, goal string, opts TaskCreateOptions) error {
+	if len(opts.SourceTaskIDs) > MaxTaskSourceCount {
+		return fmt.Errorf("too many source tasks: got %d, maximum is %d", len(opts.SourceTaskIDs), MaxTaskSourceCount)
+	}
+	if opts.TimeoutSeconds < 0 {
+		opts.TimeoutSeconds = 0
+	}
+	opts.PlanHeartbeatSeconds = normalizeHeartbeat(opts.PlanHeartbeatSeconds)
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var expID int64
+	if err := tx.QueryRow(`SELECT exploration_id FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, taskID).Scan(&expID); err != nil {
+		return err
+	}
+	var active *int64
+	if len(opts.LLMProfileIDs) > 0 {
+		id := opts.LLMProfileIDs[0]
+		active = &id
+	}
+	if _, err := tx.Exec(`
+UPDATE tasks
+   SET name=$2, description=$3, goal=$4, timeout_seconds=$5, plan_heartbeat_seconds=$6,
+       llm_profile_id=$7, active_llm_profile_id=$7, llm_chain_revision=llm_chain_revision+1
+ WHERE id=$1`, taskID, opts.Name, description, goal, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, active); err != nil {
+		return err
+	}
+	originPayload, _ := json.Marshal(map[string]any{
+		"summary":     "任务起点：" + description + "；目标：" + goal,
+		"description": description,
+		"goal":        goal,
+	})
+	if _, err := tx.Exec(`UPDATE exploration_nodes SET payload=$2 WHERE exploration_id=$1 AND origin='system' AND kind='fact' AND state='origin'`, expID, string(originPayload)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM task_relations WHERE task_id=$1`, taskID); err != nil {
+		return err
+	}
+	if err := insertTaskRelations(tx, taskID, opts.SourceTaskIDs); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM task_llm_profiles WHERE task_id=$1`, taskID); err != nil {
+		return err
+	}
+	if err := insertTaskLLMProfiles(tx, taskID, opts.LLMProfileIDs); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 const MaxTaskCyberspaceAuthorizationScopes = 100
 
 func insertTaskCyberspaceAuthorizationScopes(tx *sql.Tx, d *DB, taskID int64, inputs []string) error {

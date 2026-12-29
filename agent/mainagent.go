@@ -22,6 +22,8 @@ import (
 // autonomous intent-generation loop (that is the planner's job).
 type MainAgent struct {
 	findingRecorder FindingRecorder
+	finder          FindingSearcher
+	knowledge       KnowledgeSearcher
 	prov            llm.Provider
 	model           string
 	tx              *transcript.Store                      // raw LLM conversation persistence (nil = off)
@@ -135,6 +137,8 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 
 	tsx := NewToolSet(ts, "human")
 	tsx.SetFindingRecorder(m.findingRecorder)
+	tsx.SetFindingSearcher(m.finder)
+	tsx.SetKnowledgeSearcher(m.knowledge)
 	if as != nil {
 		tsx.SetAssetStore(as, as.Companies())
 	}
@@ -158,6 +162,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	mainDir := ensureRunDir(m.workDir, taskID, 0)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, mainDir)
 	sysBody := mainAgentSystem(ctx, goal, m.workDir, mainDir)
+	sysBody += backgroundTaskSection()
 	if networkRestricted {
 		sysBody += "\n\n【红队专项对话约束】可使用完整工具链，但只能针对已确认的任务资产执行操作；不得把 CDN/WAF/共享入口 IP 当作独立目标，也不得绕过任务出口、拦截规则或 WAF 暂停状态。"
 	}

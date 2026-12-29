@@ -523,7 +523,7 @@ func validateDeliveryReportTemplate(report, expectedVector string) error {
 						return
 					}
 					if !deliveryCVSSHeaderHasScore(trimmed, prefix, fields[0]) {
-						problem = "CVSS 报告头须包含有效分数或标注待复核"
+						problem = "CVSS 报告头格式错误：须严格写成「CVSS 4.0：<完整向量> 评分 <0-10>（等级）」或「CVSS 4.0：<完整向量> 评分待复核」，不能省略「评分」二字"
 						return
 					}
 					cvss = true

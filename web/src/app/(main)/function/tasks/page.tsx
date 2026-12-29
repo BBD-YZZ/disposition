@@ -915,7 +915,7 @@ export default function TasksPage() {
                   <BulkDeleteTasksDialog ids={[...selectedIds]} onDelete={deleteTasks} />
                 </>
               )}
-              {/* 右侧动作固定在末段：与筛选行同一行，窄屏整组换行，不把「新建任务」单独甩到下一行。 */}
+              {/* 右侧动作固定在末段：与筛选行同一行，窄屏整组换行。 */}
               <div className="ml-auto flex shrink-0 items-center gap-2">
                 <ConcurrencySettingsDialog />
                 <CategoryManagementSheet
@@ -924,18 +924,13 @@ export default function TasksPage() {
                   onChanged={refreshCategoriesAndTasks}
                   onTaskMoved={applyTaskCategoryMove}
                 />
-                <CreateTaskSheet
-                  tasks={tasks}
-                  categories={categories}
-                  onCreated={refreshCategoriesAndTasks}
-                  onCategoriesChanged={refreshCategoriesAndTasks}
-                />
+                {/* 新建任务入口已隐藏（功能与 CreateTaskSheet 保留）：任务统一由智能对话下发创建。 */}
               </div>
             </div>
 
             {tasks.length === 0 ? (
               <div className="text-muted-foreground mx-4 flex items-center justify-center rounded-lg border border-dashed py-20 text-sm lg:mx-6">
-                暂无任务，点击右上角「新建任务」开始。
+                暂无任务，请在「智能对话」中下发目标创建任务。
               </div>
             ) : filtered.length === 0 ? (
               <div className="text-muted-foreground mx-4 flex items-center justify-center rounded-lg border border-dashed py-20 text-sm lg:mx-6">
@@ -1396,7 +1391,7 @@ function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task,
         className="min-w-0 truncate rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         title={task.name?.trim() ? task.name : task.description}
       >
-        {task.name?.trim() ? task.name : <span className="text-muted-foreground">未命名</span>}
+        {task.name?.trim() || task.description?.trim() || <span className="text-muted-foreground">未命名</span>}
       </Link>
       <Button
         type="button"

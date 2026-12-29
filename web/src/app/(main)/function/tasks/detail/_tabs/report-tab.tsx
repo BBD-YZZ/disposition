@@ -5,6 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 
 import { FileTextIcon } from "lucide-react";
+import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
 import { Markdown } from "@/components/markdown";
@@ -198,6 +199,31 @@ export function ReportTab({ task }: { task: Task }) {
     return () => activeRequest.current?.abort();
   }, [refresh]);
 
+  const [exporting, setExporting] = React.useState(false);
+  const taskLabel = task.name || task.description || `任务 ${task.id}`;
+  // Export exactly the Markdown the page renders, so the Word file matches what
+  // the user is looking at. Rendering to .docx happens in the backend.
+  const exportWord = React.useCallback(async () => {
+    if (state.status !== "ready" || exporting) return;
+    setExporting(true);
+    try {
+      const blob = await api.reportDocx({ title: `渗透测试报告 · ${taskLabel}`, markdown: state.markdown });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `渗透测试报告-${taskLabel}.docx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("已导出 Word 报告");
+    } catch (e) {
+      toast.error("导出 Word 失败：" + (e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  }, [state, exporting, taskLabel]);
+
   const deliverable = state.status === "ready" && state.deliverable;
   return (
     <Card>
@@ -220,6 +246,16 @@ export function ReportTab({ task }: { task: Task }) {
           />
           <Button type="button" size="sm" variant="outline" disabled={state.status === "loading"} onClick={refresh}>
             刷新报告
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={state.status !== "ready" || exporting}
+            onClick={() => void exportWord()}
+          >
+            <FileTextIcon className="size-4" />
+            {exporting ? "导出中…" : "导出 Word"}
           </Button>
         </div>
       </CardHeader>

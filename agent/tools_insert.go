@@ -169,6 +169,17 @@ func (t *ToolSet) SetAssetStore(as *db.AssetStore, cs *db.CompanyStore) {
 	t.cs = cs
 }
 
+// TaskWriteTools returns the subset of task-scoped tools a bound orchestration
+// conversation (plan_execute / supervisor) mounts so its sub-agents can write
+// findings, facts and assets straight into the task's exploration graph. Kept
+// deliberately small: no intent/work control tools (those belong to the engine).
+func (t *ToolSet) TaskWriteTools() []actool.CoreTool {
+	return []actool.CoreTool{
+		t.graphOverview(), t.listFindings(), t.listAssets(),
+		t.addFinding(), t.recordFact(), t.insertAssets(),
+	}
+}
+
 // assetInputItem is one element of the insert_assets "assets" array.
 type assetInputItem struct {
 	Type string `json:"type"` // root_domain|ip|subdomain|app|service|endpoint
@@ -775,6 +786,10 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 	tools := []actool.CoreTool{
 		// list_findings 保留：报漏洞前先查本任务已确认漏洞，避免重复上报同一漏洞。
 		t.listFindings(),
+		// search_findings：跨任务历史漏洞检索（同类漏洞怎么判定/写证据，避免重复劳动）。
+		t.searchFindings(),
+		// search_knowledge：平台安全知识库 RAG 检索（原理/检测步骤/绕过技巧）。
+		t.searchKnowledge(),
 		t.addFinding(), t.recordFact(),
 		// asset management (handlers guard nil store internally)。
 		// add_company_scope 不给 worker：定义企业资产范围属规划/主控/Auto 的职责，worker 只执行探索。
@@ -801,6 +816,10 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 	return []actool.CoreTool{
 		t.graphOverview(), t.listFindings(), t.listFacts(), t.nodeDetail(),
+		// search_findings：跨任务历史漏洞检索（人问「以前有没有挖到过 X」时直接查）。
+		t.searchFindings(),
+		// search_knowledge：平台安全知识库 RAG 检索。
+		t.searchKnowledge(),
 		t.expandDigest(), // cold-digest §6.1
 		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.addHint(), t.addIntent(),
 		// steer_work：人可对某条正在运行的意图(work)实时注入纠偏指令（不打断、不丢进展）。

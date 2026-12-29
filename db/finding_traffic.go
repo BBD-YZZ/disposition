@@ -366,11 +366,35 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 	}
 	if in.TaskID > 0 {
 		var expID int64
-		if err := tx.QueryRow(`SELECT exploration_id FROM tasks WHERE id=$1`, in.TaskID).Scan(&expID); err != nil {
+		var convID sql.NullInt64
+		if err := tx.QueryRow(`SELECT exploration_id, conversation_id FROM tasks WHERE id=$1`, in.TaskID).Scan(&expID, &convID); err != nil {
 			return nil, err
 		}
 		if expID != in.ExplorationID {
 			return nil, errors.New("漏洞所属任务与探索记录不匹配")
+		}
+		// 编排任务（conversation_id 非空）：同一任务下同名同类的漏洞只登记一次，避免多步/多子角色重复写入。
+		// 单兵任务（conversation_id 为空）保持原有行为不变。
+		if convID.Valid && strings.TrimSpace(in.Name) != "" {
+			var exID, exNode int64
+			err := tx.QueryRow(`
+SELECT id, node_id FROM findings
+WHERE task_id=$1 AND lower(btrim(name))=lower(btrim($2)) AND lower(btrim(vulnclass))=lower(btrim($3))
+ORDER BY id LIMIT 1`, in.TaskID, in.Name, in.VulnClass).Scan(&exID, &exNode)
+			if err == nil {
+				out := &RecordedFinding{FindingID: exID, NodeID: exNode}
+				if err := AddFindingTrafficTx(tx, exID, prepared); err != nil {
+					return nil, err
+				}
+				out.Traffic, err = FindingTrafficTx(tx, exID)
+				if err != nil {
+					return nil, err
+				}
+				return out, nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
 		}
 	}
 	if in.IntentID > 0 {

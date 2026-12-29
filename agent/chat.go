@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Autumn-27/norma/agentcore"
@@ -87,11 +89,44 @@ func chatSystem(agentKey, dataDir, workDir string) string {
 	return renderSystem(agentKey, DefaultAssistantPrompt, chatVars{DataDir: dataDir, Now: nowStr()}) + skillUseGuidance + chatWorkDirSpec(workDir)
 }
 
+// chatSystemWithOverride 在给了角色提示时用它替换 DB 渲染结果，其余通用规约保持一致。
+func chatSystemWithOverride(agentKey, dataDir, workDir, override string) string {
+	if override != "" {
+		return override + "\n\n" + skillUseGuidance + chatWorkDirSpec(workDir)
+	}
+	return chatSystem(agentKey, dataDir, workDir)
+}
+
 // chatVars carries the runtime variables a custom agent's prompt may reference.
 // DataDir (server data root) + Now (server wall-clock, refreshed each turn) are the
 // universal ones; any other {{.X}} fails to render and falls back to
 // DefaultAssistantPrompt.
 type chatVars struct{ DataDir, Now string }
+
+// Complete 执行一次不带工具的单轮补全（流式收集文本），供工作流 LLM 草稿等结构化生成场景使用。
+// 不写会话 transcript、不装配工具，也不会触发拦截/审批；调用方用 ctx 控制超时与取消。
+func (c *ChatAgent) Complete(ctx context.Context, system, user string, maxTokens int) (string, error) {
+	if c == nil || c.prov == nil {
+		return "", fmt.Errorf("LLM 未配置")
+	}
+	temp := 0.2
+	req := llm.CompletionRequest{
+		System:      []string{system},
+		Messages:    []llm.Message{llm.UserText(user)},
+		MaxTokens:   maxTokens,
+		Temperature: &temp,
+	}
+	var sb strings.Builder
+	for ev, err := range c.prov.Stream(ctx, req) {
+		if err != nil {
+			return "", err
+		}
+		if ev.Type == llm.SETextDelta {
+			sb.WriteString(ev.Text)
+		}
+	}
+	return sb.String(), nil
+}
 
 // Chat runs ONE turn of a conversation with the agent identified by agentKey,
 // resuming prior history keyed by sessionID. maxTurns is the per-turn agent step
@@ -103,6 +138,103 @@ type chatVars struct{ DataDir, Now string }
 // tool_use / tool_result / text / result), tagged with the agent key as the
 // worker lane.
 func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message string, maxTurns int, maxDuration time.Duration, webSearch bool, emit func(db.Activity)) (string, error) {
+	return c.chat(ctx, agentKey, sessionID, "", message, maxTurns, maxDuration, webSearch, emit)
+}
+
+// ChatWithSystem 与 Chat 相同，但用 systemOverride 替换默认的「按 agentKey 渲染」的系统提示。
+// 供编排器的内置角色（侦察/验证/汇总）使用：角色提示 + 通用技能/工作目录规约，不落 DB agent。
+func (c *ChatAgent) ChatWithSystem(ctx context.Context, agentKey, sessionID, systemOverride, message string, maxTurns int, maxDuration time.Duration, webSearch bool, emit func(db.Activity)) (string, error) {
+	return c.chat(ctx, agentKey, sessionID, systemOverride, message, maxTurns, maxDuration, webSearch, emit)
+}
+
+// taskToolsContextKey carries a factory that builds task-scoped write tools for a
+// bound orchestration conversation (plan_execute / supervisor). It is a factory,
+// not a ready slice, because supervisor may run sub-agents concurrently and each
+// needs its own ToolSet (write counters are not atomic). Injected via context (not
+// a ChatAgent field) because one ChatAgent instance is shared across conversations.
+type taskToolsContextKey struct{}
+
+// WithTaskTools attaches a task-tool factory to ctx. A nil factory is a no-op.
+func WithTaskTools(ctx context.Context, factory func() []actool.CoreTool) context.Context {
+	if factory == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, taskToolsContextKey{}, factory)
+}
+
+func taskToolsFactoryFromContext(ctx context.Context) func() []actool.CoreTool {
+	factory, _ := ctx.Value(taskToolsContextKey{}).(func() []actool.CoreTool)
+	return factory
+}
+
+// toolPolicyContextKey 承载编排子角色的工具白名单/黑名单。
+// 仅当上下文里显式带上策略时才过滤工具；单兵/普通对话不带该值，行为完全不变。
+type toolPolicyContextKey struct{}
+
+type toolPolicy struct {
+	allowed []string
+	denied  []string
+}
+
+// WithToolPolicy 给本轮运行附加工具可见性策略：allowed 非空时只保留命中的工具，
+// denied 中的工具始终剔除；支持精确名、全量 "*" 与末尾通配 "xxx*"。
+func WithToolPolicy(ctx context.Context, allowed, denied []string) context.Context {
+	if len(allowed) == 0 && len(denied) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, toolPolicyContextKey{}, &toolPolicy{
+		allowed: append([]string(nil), allowed...),
+		denied:  append([]string(nil), denied...),
+	})
+}
+
+func toolPolicyFromContext(ctx context.Context) *toolPolicy {
+	p, _ := ctx.Value(toolPolicyContextKey{}).(*toolPolicy)
+	return p
+}
+
+func toolNameMatches(pattern, name string) bool {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" {
+		return false
+	}
+	if pattern == "*" {
+		return true
+	}
+	if strings.HasSuffix(pattern, "*") {
+		return strings.HasPrefix(name, strings.TrimSuffix(pattern, "*"))
+	}
+	return pattern == name
+}
+
+func toolListMatches(patterns []string, name string) bool {
+	for _, p := range patterns {
+		if toolNameMatches(p, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func applyToolPolicy(tools []actool.CoreTool, p *toolPolicy) []actool.CoreTool {
+	if p == nil || len(tools) == 0 {
+		return tools
+	}
+	out := make([]actool.CoreTool, 0, len(tools))
+	for _, t := range tools {
+		name := t.Name()
+		if len(p.denied) > 0 && toolListMatches(p.denied, name) {
+			continue
+		}
+		if len(p.allowed) > 0 && !toolListMatches(p.allowed, name) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func (c *ChatAgent) chat(ctx context.Context, agentKey, sessionID, systemOverride, message string, maxTurns int, maxDuration time.Duration, webSearch bool, emit func(db.Activity)) (string, error) {
 	// gate the global web-search opts by this agent's own flag.
 	ws := c.webSearch
 	if !webSearch {
@@ -122,8 +254,67 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()
+	// Bound-task write tools are appended AFTER AugmentTools so the DB tools-table
+	// filter can't drop them, and any same-named domain tool is replaced by the
+	// task-scoped instance (the bound version must win). Built fresh per run so
+	// concurrent sub-agents never share a ToolSet.
+	var taskTools []actool.CoreTool
+	if factory := taskToolsFactoryFromContext(ctx); factory != nil {
+		taskTools = factory()
+	}
+	if len(taskTools) > 0 {
+		names := make(map[string]bool, len(taskTools))
+		for _, t := range taskTools {
+			names[t.Name()] = true
+		}
+		merged := make([]actool.CoreTool, 0, len(tools)+len(taskTools))
+		for _, t := range tools {
+			if !names[t.Name()] {
+				merged = append(merged, t)
+			}
+		}
+		for _, t := range taskTools {
+			merged = append(merged, guardPanic(t))
+		}
+		tools = merged
+	}
+	// 项目级事实黑板工具（仅编排上下文注入；单兵不带 ProjectFacts，行为不变）。
+	pf := projectFactsFromContext(ctx)
+	if pf != nil {
+		for _, t := range projectFactTools(pf) {
+			tools = append(tools, guardPanic(t))
+		}
+	}
+	// 漏洞情报只读工具（仅编排/专家协作上下文注入；单兵不带 WithVulnIntel，工具与提示均不出现）。
+	vi := VulnIntelFromContext(ctx)
+	if vi != nil {
+		for _, t := range vulnIntelTools(vi) {
+			tools = append(tools, guardPanic(t))
+		}
+	}
+	// 编排子角色的工具策略在最后过滤：白名单/黑名单对基础工具与任务写入工具同时生效。
+	tools = applyToolPolicy(tools, toolPolicyFromContext(ctx))
+	// 编排模式（带 ProjectFacts 上下文）强制启用按需工具披露：非核心工具 schema 不随每轮全量发送，
+	// 模型用 SearchExtraTools 检索后再 ExecuteExtraTool 调用；单兵/普通对话仍只受全局开关控制。
+	if pf != nil {
+		def = deferNonCoreToolsWithMode(tools, def, true)
+	}
 
-	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
+	chatSys := chatSystemWithOverride(agentKey, c.workDir, sessionWorkDir, systemOverride) + backgroundTaskSection()
+	if len(taskTools) > 0 {
+		chatSys += findingTrafficGuidance +
+			"\n\n**任务写入已绑定**：本会话已绑定任务，report_finding / record_fact / insert_assets 的写入会直接进入该任务的探索图谱、资产与漏洞库。" +
+			"凡在本轮确认了可复现的漏洞或风险，必须调用 report_finding 写入（名称、等级、证据引用），否则这条发现不会出现在漏洞库与任务报告里；" +
+			"写之前先核实清楚，避免污染任务图谱，也不要重复登记同一漏洞。" +
+			"若上方角色提示中提到「独立平台对话没有任务上下文 / 不能直接通过 report_finding 登记」，那是未绑定任务时的旧说明；本会话已绑定任务，以本段为准，可直接调用 report_finding / record_fact / insert_assets 写入当前任务。"
+	}
+	if pf != nil {
+		chatSys += projectFactsGuidance
+	}
+	if vi != nil {
+		chatSys += vulnIntelGuidance
+	}
+	system, boundary := deferredSystem(chatSys, def)
 	opts := agentcore.Options{
 		Provider:        c.prov,
 		SystemPrompt:    system,

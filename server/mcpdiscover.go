@@ -93,31 +93,68 @@ func (s *Server) discoverAndCacheMCP(ctx context.Context, m *db.MCPServer) error
 	return nil
 }
 
-// discoverEmptyMCPsOnStartup fills the tool cache for any enabled MCP that has none
-// yet (notably the seeded browser MCP on first run). Runs sequentially in one
-// goroutine so we never spawn many stdio servers (npx) at once, and never blocks
-// startup. Best-effort: a failure leaves the cache empty to retry next start.
-func (s *Server) discoverEmptyMCPsOnStartup() {
+// mcpCacheTTL / mcpCacheSweep 控制工具缓存的自动刷新节奏：缓存缺失或超过 TTL 时，
+// 后台任务会静默重连该服务器重新发现工具，避免服务器端新增/改名工具后 UI 一直
+// 显示旧清单（以前只能手工点「刷新工具」）。只有过期的服务器才真正建立连接。
+const (
+	mcpCacheTTL   = 24 * time.Hour
+	mcpCacheSweep = 30 * time.Minute
+)
+
+// mcpToolCacheLoop 启动时补齐/刷新 MCP 工具缓存，随后按 mcpCacheSweep 周期巡检。
+// 全程顺序执行，不会同时拉起多个 stdio 服务器（npx），也不阻塞启动。
+func (s *Server) mcpToolCacheLoop() {
+	s.syncMCPToolCaches()
+	t := time.NewTicker(mcpCacheSweep)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-t.C:
+			s.syncMCPToolCaches()
+		}
+	}
+}
+
+// syncMCPToolCaches refreshes the tool cache of every enabled MCP whose cache is
+// missing or stale. Best-effort: a failure just leaves the old cache for the next
+// sweep (or for the manual "refresh tools" button).
+func (s *Server) syncMCPToolCaches() {
 	servers, err := s.m.pg.ListMCP()
 	if err != nil {
-		log.Printf("[mcp] 启动自动发现: 读取列表失败: %v", err)
+		log.Printf("[mcp] 工具缓存巡检: 读取列表失败: %v", err)
 		return
 	}
+	now := time.Now()
 	for _, m := range servers {
 		if !m.Enabled {
 			continue
 		}
 		if err := validateMCPConfig(m); err != nil {
-			log.Printf("[mcp] 启动自动发现跳过 %s: %v", m.Name, err)
+			log.Printf("[mcp] 工具缓存巡检跳过 %s: %v", m.Name, err)
 			continue
 		}
-		if len(m.Tools) > 0 {
+		if !mcpCacheStale(m, now, mcpCacheTTL) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(s.ctx, 90*time.Second)
 		if err := s.discoverAndCacheMCP(ctx, m); err != nil {
-			log.Printf("[mcp] 启动自动发现 %s 失败: %v", m.Name, err)
+			log.Printf("[mcp] 工具缓存刷新 %s 失败: %v", m.Name, err)
 		}
 		cancel()
 	}
+}
+
+// mcpCacheStale reports whether a server needs (re)discovery: never discovered, or
+// last discovery older than ttl. Servers cached before this check existed have a
+// non-nil CacheAt from mcp_tools_cache.discovered_at.
+func mcpCacheStale(m *db.MCPServer, now time.Time, ttl time.Duration) bool {
+	if m == nil {
+		return false
+	}
+	if m.CacheAt == nil {
+		return true
+	}
+	return now.Sub(*m.CacheAt) > ttl
 }

@@ -69,6 +69,8 @@ var (
 		"任务的 LLM 调用无法继续，当前主 Agent 对话已随任务暂停而中止。检查服务或补充额度后可继续任务")
 	AbortChatTurnFinished = cause("chat_turn_finished", "本轮对话已正常结束并释放 context",
 		"本轮对话已正常结束，服务端正在释放该轮 context 资源。这不是运行中断；若它出现在中断消息中，说明取消与收场事件发生了竞态")
+	AbortChatBudgetExceeded = cause("chat_budget_exceeded", "本轮编排 token 预算已用尽",
+		"本轮多 Agent 编排累计消耗的 token 已超过单轮预算，系统主动中止后续步骤以避免成本失控；已产生的活动与子任务结果会保留，可缩小任务范围后重试")
 
 	// Process-level and per-run hard backstop.
 	AbortShutdown = cause("shutdown", "后端进程正在关闭",

@@ -8,6 +8,7 @@ export const KIND_LABEL: Record<string, string> = {
   dingtalk: "钉钉",
   feishu: "飞书",
   wecom: "企业微信",
+  welink: "WeLink",
   webhook: "通用 Webhook",
   telegram: "Telegram",
   email: "邮件",
@@ -60,6 +61,15 @@ export const CHANNEL_FIELDS: Record<string, FieldDef[]> = {
       label: "Webhook 地址",
       kind: "text",
       placeholder: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...",
+    },
+  ],
+  welink: [
+    {
+      key: "webhook",
+      label: "Webhook 地址",
+      kind: "text",
+      placeholder: "https://open.welink.huaweicloud.com/api/werobot/v1/webhook/send?token=...&channel=standard",
+      help: "WeLink 群机器人 Webhook 地址（含 token 与 channel 参数），整个地址按凭据保存并掩码回显",
     },
   ],
   webhook: [
@@ -136,6 +146,7 @@ export type ChannelForm = {
   assetIDsText: string;
   onStatusChange: boolean;
   onLLMError: boolean;
+  onWorkflowHitl: boolean;
 };
 
 export const emptyForm = (kind: string): ChannelForm => ({
@@ -152,6 +163,7 @@ export const emptyForm = (kind: string): ChannelForm => ({
   assetIDsText: "",
   onStatusChange: false,
   onLLMError: false,
+  onWorkflowHitl: false,
 });
 
 // parseKV 解析「每行 KEY=VALUE」的文本域。

@@ -1,6 +1,8 @@
 ---
 name: conducting-internal-network-penetration-test
 description: 评估内网网络分段、服务暴露和 Active Directory 身份及权限关系，验证可利用路径并记录证据。
+tags:
+  cwe: [CWE-269, CWE-287, CWE-306, CWE-521, CWE-522, CWE-798, CWE-862]
 ---
 
 # 内网与 AD 安全测试

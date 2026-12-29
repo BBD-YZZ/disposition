@@ -869,6 +869,9 @@ type MCPServer struct {
 	Insecure  bool            `json:"insecure"`        // http: skip TLS cert verification (self-signed servers, issue #108)
 	Tools     []string        `json:"tools,omitempty"` // cached tool names (mcp_tools_cache)
 	Calls     int             `json:"calls"`           // runtime usage aggregate
+	// CacheAt 是最近一次工具发现时间；nil 表示从未成功发现过。
+	// 后台巡检据此判断缓存是否过期并自动刷新。
+	CacheAt *time.Time `json:"cache_at,omitempty"`
 }
 
 func (d *DB) ListMCP() ([]*MCPServer, error) {
@@ -896,7 +899,35 @@ func (d *DB) ListMCP() ([]*MCPServer, error) {
 	for _, m := range out {
 		m.Tools, _ = d.MCPToolNames(m.ID)
 	}
+	// Attach the last discovery time in one aggregate query (staleness checks).
+	if times, err := d.MCPCacheTimes(); err == nil {
+		for _, m := range out {
+			if at, ok := times[m.ID]; ok {
+				at := at
+				m.CacheAt = &at
+			}
+		}
+	}
 	return out, nil
+}
+
+// MCPCacheTimes returns the latest tool-discovery time per server.
+func (d *DB) MCPCacheTimes() (map[int64]time.Time, error) {
+	rows, err := d.Query(`SELECT server_id, max(discovered_at) FROM mcp_tools_cache GROUP BY server_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int64]time.Time)
+	for rows.Next() {
+		var id int64
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		out[id] = at
+	}
+	return out, rows.Err()
 }
 
 // MCPToolNames returns the cached tool names for a server (empty until discovered).

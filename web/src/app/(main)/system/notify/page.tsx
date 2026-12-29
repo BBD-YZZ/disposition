@@ -73,6 +73,9 @@ function FieldRow({
   );
 }
 
+// 回链与汇总设置：暂时隐藏界面入口（后端与接口逻辑保留），改回 true 即可恢复显示。
+const SHOW_ROUTING_AND_DIGEST_UI = false;
+
 // 本页只负责编排：加载数据、维护表单状态、调用接口。
 // 字段定义与解析在 _components/channel-fields.ts，控件与过滤摘要在
 // _components/channel-form.tsx，投递记录在 _components/delivery-list.tsx——
@@ -145,6 +148,7 @@ export default function NotifyPage() {
       assetIDsText: (f.asset_ids ?? []).join(","),
       onStatusChange: f.on_status_change ?? false,
       onLLMError: f.on_llm_error ?? false,
+      onWorkflowHitl: f.on_workflow_hitl ?? false,
     });
     setOpen(true);
   }
@@ -203,6 +207,7 @@ export default function NotifyPage() {
       asset_ids: parseIDs(form.assetIDsText),
       on_status_change: form.onStatusChange,
       on_llm_error: form.onLLMError,
+      on_workflow_hitl: form.onWorkflowHitl,
     };
   }
 
@@ -314,7 +319,7 @@ export default function NotifyPage() {
         index="13"
         channel="NOTIFY / CHANNELS"
         title="通知推送"
-        subtitle="发现漏洞或任务 LLM 异常时推送到钉钉 / 飞书 / 企业微信等渠道 · 每个渠道可独立设推送时机与过滤规则"
+        subtitle="发现漏洞或任务 LLM 异常时推送到钉钉 / 飞书 / 企业微信 / WeLink 等渠道 · 每个渠道可独立设过滤规则"
         meta={
           <>
             <Signal
@@ -372,7 +377,7 @@ export default function NotifyPage() {
         </DeckGrid>
       )}
 
-      {meta && (
+      {SHOW_ROUTING_AND_DIGEST_UI && meta && (
         <Deck index="02" title="回链与汇总" hint="全局">
           <div className="flex flex-col">
             <FieldRow label="回链地址" htmlFor="n-base" hint="消息里「查看详情」按钮指向的地址。留空则不带按钮。">
@@ -541,20 +546,22 @@ export default function NotifyPage() {
                     ))
                   )}
 
-                  <FieldRow
-                    label="推送时机"
-                    hint="想做「高危实时、其余汇总」就建两个渠道：一个实时 + 门槛高危，一个汇总 + 不限级别。"
-                  >
-                    <Select value={form.mode} onValueChange={(v) => setF({ mode: v as "realtime" | "digest" })}>
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="realtime">实时 · 每条漏洞单独发一条</SelectItem>
-                        <SelectItem value="digest">汇总 · 按周期合并成一条</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </FieldRow>
+                  {SHOW_ROUTING_AND_DIGEST_UI && (
+                    <FieldRow
+                      label="推送时机"
+                      hint="想做「高危实时、其余汇总」就建两个渠道：一个实时 + 门槛高危，一个汇总 + 不限级别。"
+                    >
+                      <Select value={form.mode} onValueChange={(v) => setF({ mode: v as "realtime" | "digest" })}>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="realtime">实时 · 每条漏洞单独发一条</SelectItem>
+                          <SelectItem value="digest">汇总 · 按周期合并成一条</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </FieldRow>
+                  )}
 
                   <FieldRow
                     label="限流（条/分钟）"
@@ -657,6 +664,19 @@ export default function NotifyPage() {
                     <Signal
                       tone={form.onLLMError ? "ok" : "trace"}
                       label={form.onLLMError ? "开" : "关"}
+                      pulse={false}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2.5 border-b border-border/40 py-2.5">
+                    <Checkbox
+                      checked={form.onWorkflowHitl}
+                      onCheckedChange={(v) => setF({ onWorkflowHitl: v === true })}
+                      aria-label="接收工作流待审批"
+                    />
+                    <span className="flex-1 text-[13px]">工作流运行到人工审批节点时推送（不受上方漏洞过滤条件限制）</span>
+                    <Signal
+                      tone={form.onWorkflowHitl ? "ok" : "trace"}
+                      label={form.onWorkflowHitl ? "开" : "关"}
                       pulse={false}
                     />
                   </div>

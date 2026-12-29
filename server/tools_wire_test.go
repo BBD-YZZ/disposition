@@ -34,6 +34,10 @@ func TestWireTools(t *testing.T) {
 
 	wireTools(pg, nil) // nil domainReg: test only covers filter/decoration, not injection
 	t.Cleanup(func() { agent.ToolResolve = nil })
+	// M8-C：检索注入开关必须接线且默认关闭（对齐原版上下文；库里没写过该键时 GetBool 走默认值）。
+	if agent.FindingRecallEnabled == nil || agent.FindingRecallEnabled() {
+		t.Fatal("finding recall switch not wired or not default-off")
+	}
 	// Prevent interactive-shell Bash decoration: if the worker agent has
 	// interactive_shell=true in the DB, ToolResolve would append a note to
 	// Bash's description. Disable that for this test so the undecorated
@@ -55,6 +59,33 @@ func TestWireTools(t *testing.T) {
 	worker := names(agent.ToolResolve(ctx, "worker", base))
 	if _, ok := worker["record_fact"]; !ok {
 		t.Error("worker lost record_fact")
+	}
+	// M8-B：search_findings 会 seed 并默认绑定三个 agent；运行时装配不得把它过滤掉
+	// （未绑定就会被 ToolResolve 静默丢弃，工具"消失"很难从日志看出来）。
+	for _, c := range []struct {
+		agentKey string
+		tools    []actool.CoreTool
+	}{
+		{"worker", ts.WorkerTools()},
+		{"planner", ts.PlannerTools()},
+		{"mainagent", ts.MainAgentTools()},
+	} {
+		resolved := names(agent.ToolResolve(ctx, c.agentKey, c.tools))
+		if _, ok := resolved["search_findings"]; !ok {
+			keys := make([]string, 0, len(resolved))
+			for k := range resolved {
+				keys = append(keys, k)
+			}
+			t.Errorf("%s lost search_findings (M8-B 默认绑定失效); got %v", c.agentKey, keys)
+		}
+		// 知识库检索工具同样要 seed 并绑定到三个执行 agent，装配时不能被静默丢弃。
+		if _, ok := resolved["search_knowledge"]; !ok {
+			keys := make([]string, 0, len(resolved))
+			for k := range resolved {
+				keys = append(keys, k)
+			}
+			t.Errorf("%s lost search_knowledge (知识库检索绑定失效); got %v", c.agentKey, keys)
+		}
 	}
 	// SDK generic tools aren't seeded → ToolResolve passes them through unchanged
 	// (same object, original description — not decorated). No startup prune touches

@@ -1,6 +1,8 @@
 ---
 name: api-security-testing
 description: 对已授权的 REST、GraphQL 或其他明确可达的 API 检查对象级与功能级授权、字段权限、认证、注入、SSRF 和资源限制。用户要求安全测试 API、接口或后端服务时使用；仅盘点接口时使用 api-recon。
+tags:
+  cwe: [CWE-22, CWE-78, CWE-89, CWE-94, CWE-284, CWE-287, CWE-306, CWE-400, CWE-639, CWE-770, CWE-862, CWE-863, CWE-918]
 license: Apache-2.0
 metadata:
   author: usestrix

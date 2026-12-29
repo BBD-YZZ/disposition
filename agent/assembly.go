@@ -61,7 +61,16 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 		out = ToolResolve(ctx, agentKey, out)
 	}
 	out, def.FindingGuidance = findingWorkflowTools(agentKey, out)
+	// M7: after the final tool list is settled (DB filtering + domain injection),
+	// optionally move non-core tools to the deferred set so their schemas stop
+	// being sent every turn. They stay callable via ExecuteExtraTool.
+	def = deferNonCoreTools(out, def)
+
 	for i, t := range out {
+		if t.Name() == "Bash" {
+			// Windows 下 Bash 实际由 PowerShell 5.1 执行：语言层翻译 + UTF-8 编码适配。
+			t = bashCompat(t)
+		}
 		out[i] = guardPanic(t)
 	}
 	return out, def, cleanup

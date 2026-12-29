@@ -66,6 +66,9 @@ type Client struct {
 	mu        sync.Mutex
 	nextID    int
 	sessionID string
+	// reinitMu serializes session recovery so concurrent tool calls hitting an
+	// expired session re-initialize only once.
+	reinitMu sync.Mutex
 
 	// legacySSE is the pre-2025 MCP SSE transport used by servers such as GSL5.
 	legacySSE    bool
@@ -390,7 +393,37 @@ func (c *Client) Close() error {
 
 // --- JSON-RPC over Streamable HTTP ---
 
+// sessionExpiredError marks a Streamable HTTP response that means the server has
+// dropped our session (404, or 400 with a session-related message). It carries the
+// id we used so a concurrent recovery can tell "already rotated" from "still stale".
+type sessionExpiredError struct {
+	status int
+	sid    string
+	detail string
+}
+
+func (e *sessionExpiredError) Error() string {
+	return fmt.Sprintf("mcp http %d: session %s expired: %s", e.status, e.sid, e.detail)
+}
+
 func (c *Client) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	raw, err := c.callOnce(ctx, method, params)
+	if err == nil {
+		return raw, nil
+	}
+	var expired *sessionExpiredError
+	if c.legacySSE || !errors.As(err, &expired) {
+		return nil, err
+	}
+	// 服务端重启/回收了会话：换新会话后重试一次。只重试一次，且重新握手本身
+	// 不再进入这条分支（握手时不带 session id），因此不会无限重连。
+	if rerr := c.recoverSession(ctx, expired.sid); rerr != nil {
+		return nil, fmt.Errorf("%w（重新初始化失败: %v）", err, rerr)
+	}
+	return c.callOnce(ctx, method, params)
+}
+
+func (c *Client) callOnce(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	c.mu.Lock()
 	c.nextID++
 	id := c.nextID
@@ -406,6 +439,23 @@ func (c *Client) call(ctx context.Context, method string, params any) (json.RawM
 		return nil, resp.Error
 	}
 	return resp.Result, nil
+}
+
+// recoverSession drops the expired session and performs a fresh initialize.
+// stale is the session id that just failed; if another call already installed a
+// newer session we reuse it instead of handshaking twice.
+func (c *Client) recoverSession(ctx context.Context, stale string) error {
+	c.reinitMu.Lock()
+	defer c.reinitMu.Unlock()
+	c.mu.Lock()
+	cur := c.sessionID
+	if cur != "" && cur != stale {
+		c.mu.Unlock()
+		return nil
+	}
+	c.sessionID = ""
+	c.mu.Unlock()
+	return c.initialize(ctx)
 }
 
 func (c *Client) notify(ctx context.Context, method string, params any) error {
@@ -461,7 +511,11 @@ func (c *Client) roundTrip(ctx context.Context, body rpcRequest, expectResp bool
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("mcp http %d: %s", resp.StatusCode, readSnippet(resp.Body))
+		detail := readSnippet(resp.Body)
+		if sid != "" && sessionExpiredStatus(resp.StatusCode, detail) {
+			return nil, &sessionExpiredError{status: resp.StatusCode, sid: sid, detail: detail}
+		}
+		return nil, fmt.Errorf("mcp http %d: %s", resp.StatusCode, detail)
 	}
 	if !expectResp {
 		return nil, nil // notification — no JSON-RPC body to parse
@@ -570,6 +624,19 @@ func parseSSE(r io.Reader, wantID int) (*rpcResponse, error) {
 		return nil, err
 	}
 	return nil, fmt.Errorf("mcp: no matching response in event stream")
+}
+
+// sessionExpiredStatus reports whether an HTTP error means "this session is gone"
+// rather than a transient failure. Per Streamable HTTP spec a terminated session
+// answers 404; a few servers answer 400 with a session-related message.
+func sessionExpiredStatus(status int, detail string) bool {
+	if status == http.StatusNotFound {
+		return true
+	}
+	if status == http.StatusBadRequest && strings.Contains(strings.ToLower(detail), "session") {
+		return true
+	}
+	return false
 }
 
 func readSnippet(r io.Reader) string {

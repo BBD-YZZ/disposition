@@ -88,7 +88,8 @@ function groupSteps(steps: Activity[], chat: boolean): Group[] {
   const out: Group[] = [];
   const byToolId = new Map<string, Extract<Group, { type: "tool" }>>();
   for (const s of steps) {
-    if (s.kind === "usage") continue; // live token-usage marker — not a rendered step
+    // usage: live token marker; decision_usage/finalization: 编排内部计量与审计行，均不渲染。
+    if (s.kind === "usage" || s.kind === "decision_usage" || s.kind === "finalization") continue;
     if (s.kind === "round") {
       out.push({ type: "round", key: s.seq, label: s.summary || "新一轮" }); // planner round boundary
       continue;
@@ -276,6 +277,10 @@ function InterceptCard({
             {inputStr && (
               <p className="font-mono text-muted-foreground truncate">{inputStr}</p>
             )}
+            {/* 编排场景下执行方记录的是计划步骤/子角色（如「计划步骤 2」「侦察 #1」），单兵为空不显示。 */}
+            {pending?.agent_name ? (
+              <p className="text-muted-foreground">执行方：{pending.agent_name}</p>
+            ) : null}
           </div>
         </div>
 

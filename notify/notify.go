@@ -16,6 +16,7 @@ const (
 	KindDingTalk = "dingtalk" // 钉钉自定义机器人
 	KindFeishu   = "feishu"   // 飞书(含 Lark)自定义机器人
 	KindWeCom    = "wecom"    // 企业微信群机器人
+	KindWelink   = "welink"   // 华为 WeLink 群 webhook 机器人
 	KindWebhook  = "webhook"  // 通用 Webhook：自定义方法/头/JSON 模板
 	KindTelegram = "telegram" // Telegram Bot API
 	KindEmail    = "email"    // SMTP 邮件
@@ -26,6 +27,8 @@ const (
 	EventFindingCreated       = "finding_created"
 	EventFindingStatusChanged = "finding_status_changed"
 	EventTaskLLMError         = "task_llm_error"
+	// EventWorkflowHitl 表示工作流运行停在人工审批（HITL）节点，等待人工到审批中心处理。
+	EventWorkflowHitl = "workflow_hitl_pending"
 )
 
 // InitKind 是 config 里为空的 kind 的兜底值。

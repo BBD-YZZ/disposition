@@ -49,6 +49,7 @@ var registry = map[string]Channel{
 	KindDingTalk: dingTalkChannel{},
 	KindFeishu:   feishuChannel{},
 	KindWeCom:    weComChannel{},
+	KindWelink:   weLinkChannel{},
 	KindWebhook:  webhookChannel{},
 	KindTelegram: telegramChannel{},
 	KindEmail:    emailChannel{},

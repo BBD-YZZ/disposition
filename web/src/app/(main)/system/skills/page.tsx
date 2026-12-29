@@ -54,7 +54,7 @@ import {
 } from "@/components/instrument";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
-import type { Agent, SkillItem, MCPServer, SkillCall, MissingSkill } from "@/lib/types";
+import type { Agent, SkillItem, SkillCatalog, MCPServer, SkillCall, MissingSkill } from "@/lib/types";
 
 function fmtTime(ts?: string) {
   if (!ts) return "从未调用";
@@ -269,6 +269,8 @@ function SkillsOverview({
 // ── Page ──────────────────────────────────────────────────────────────────
 export default function SkillsPage() {
   const [skills, setSkills] = React.useState<SkillItem[]>([]);
+  // 技能目录占用（M9-A）：每轮随 Skill 工具下发的「名称+描述」清单的字数预算消耗。
+  const [catalog, setCatalog] = React.useState<SkillCatalog | null>(null);
   const [agents, setAgents] = React.useState<Agent[]>([]);
   const [selected, setSelected] = React.useState<Selected | null>(null);
   const [query, setQuery] = React.useState("");
@@ -320,8 +322,9 @@ export default function SkillsPage() {
     api.agents().then(setAgents).catch(() => {});
     api.mcpServers().then(setMcpOptions).catch(() => {});
     api.missingSkills().then(setMissing).catch(() => {});
-    api.skills().then((ss) => {
+    api.skills().then(({ skills: ss, catalog: cat }) => {
       setSkills(ss);
+      setCatalog(cat);
       ss.forEach((s) =>
         api.skillVisibility(s.name)
           .then((ids) => setVisibility((v) => ({ ...v, [s.name]: ids })))
@@ -752,7 +755,13 @@ export default function SkillsPage() {
       />
 
       <DeckGrid cols={4}>
-        <DeckCell label="总数" value={skills.length} unit="个" hint="技能库全部 Skill" tone="primary" />
+        <DeckCell
+          label="总数"
+          value={skills.length}
+          unit="个"
+          hint={catalog ? `目录占用 ${catalog.chars}/${catalog.budget} 字` : "技能库全部 Skill"}
+          tone={catalog?.names_only ? "bad" : "primary"}
+        />
         <DeckCell
           label="调用次数"
           value={totalCalls}
@@ -775,6 +784,13 @@ export default function SkillsPage() {
           tone={missing.length > 0 ? "bad" : "ok"}
         />
       </DeckGrid>
+
+      {catalog?.names_only && (
+        <p className="text-[12px] text-destructive/90">
+          技能目录已占满 {catalog.budget} 字预算，模型当前只能看到技能名称（描述被省略，失去「何时该用哪个技能」的判断依据）。
+          建议停用不常用技能或精简描述。
+        </p>
+      )}
 
       <Split
         className="min-h-0 flex-1"

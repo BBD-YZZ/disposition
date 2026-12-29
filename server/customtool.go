@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -21,6 +20,7 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/BBD-YZZ/disposition/agent"
 	"github.com/BBD-YZZ/disposition/db"
+	"github.com/BBD-YZZ/disposition/intercept"
 )
 
 // 本文件实现自定义工具执行器(docs/自定义工具设计.md)。system=false 的 tools 行按
@@ -144,6 +144,8 @@ type testToolReq struct {
 // pgTestCustomTool executes an exec spec once and returns its raw output + error
 // flag, so the editor can debug a tool before saving it. Per-kind timeouts still
 // apply from the exec spec (with defaults); the outer ceiling is a hard backstop.
+// 试运行与真实调用一样先过拦截规则链（deny 直接拦截，ask 不进入审批队列、按未通过处理），
+// 并在独立临时目录中执行、结束后清理，避免污染项目/会话工作目录。
 func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -158,9 +160,61 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 	if params == nil {
 		params = map[string]any{}
 	}
+	var guardTool string
+	var guardPayload map[string]any
+	switch req.Kind {
+	case "command":
+		var spec commandExec
+		_ = json.Unmarshal(req.Exec, &spec)
+		guardTool = "Bash"
+		guardPayload = map[string]any{"command": renderTemplate(spec.Command, params, shellQuote), "params": params}
+	case "script":
+		var spec scriptExec
+		_ = json.Unmarshal(req.Exec, &spec)
+		guardTool = "Bash"
+		guardPayload = map[string]any{"code": spec.Code, "params": params}
+	case "http":
+		var spec httpExec
+		_ = json.Unmarshal(req.Exec, &spec)
+		headers := make(map[string]string, len(spec.Headers))
+		for k, v := range spec.Headers {
+			headers[k] = renderTemplate(v, params, identity)
+		}
+		guardTool = "http"
+		guardPayload = map[string]any{
+			"method":  strings.ToUpper(strings.TrimSpace(spec.Method)),
+			"url":     renderTemplate(spec.URL, params, identity),
+			"headers": headers,
+			"body":    renderTemplate(spec.Body, params, identity),
+			"params":  params,
+		}
+	case "shell":
+		writeErr(w, 400, "shell 类型工具是 bash 环境声明，无可执行内容")
+		return
+	default:
+		writeErr(w, 400, "未知工具类型: "+req.Kind)
+		return
+	}
+	if blocked, msg := s.checkToolTestIntercept(r.Context(), guardTool, guardPayload); blocked {
+		writeJSON(w, 200, map[string]any{"output": msg, "is_error": true, "blocked": true})
+		return
+	}
+	base := strings.TrimSpace(s.m.dir)
+	if base != "" {
+		if err := os.MkdirAll(base, 0o755); err != nil {
+			writeErr(w, 500, "创建试运行目录失败: "+err.Error())
+			return
+		}
+	}
+	testDir, err := os.MkdirTemp(base, "tool-test-")
+	if err != nil {
+		writeErr(w, 500, "创建试运行隔离目录失败: "+err.Error())
+		return
+	}
+	defer os.RemoveAll(testDir)
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
-	tc := &actool.ToolContext{WorkingDir: s.m.dir} // run in the project dir, like a real call
+	tc := &actool.ToolContext{WorkingDir: testDir, MaxOutputChars: 20000}
 	var res actool.Result
 	switch req.Kind {
 	case "command":
@@ -169,14 +223,43 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 		res, _ = s.runScriptTool(ctx, "test", req.Exec, params, tc)
 	case "http":
 		res, _ = s.runHTTPTool(ctx, req.Exec, params, tc)
-	case "shell":
-		writeErr(w, 400, "shell 类型工具是 bash 环境声明，无可执行内容")
-		return
-	default:
-		writeErr(w, 400, "未知工具类型: "+req.Kind)
-		return
 	}
 	writeJSON(w, 200, map[string]any{"output": res.Flatten(), "is_error": res.IsError})
+}
+
+// checkToolTestIntercept 让自定义工具试运行走与真实工具调用一致的拦截规则链
+// （Match → 可选 LLM 裁判 → 审计记录）。试运行没有会话上下文，不创建审批单、不阻塞等待：
+// 命中 ask 规则时按未通过处理并返回明确原因；deny 直接拦截。
+func (s *Server) checkToolTestIntercept(ctx context.Context, toolName string, payload map[string]any) (bool, string) {
+	if s == nil || s.m == nil || s.m.interceptor == nil || strings.TrimSpace(toolName) == "" {
+		return false, ""
+	}
+	input, err := json.Marshal(payload)
+	if err != nil {
+		return true, "工具参数无法序列化，试运行已取消"
+	}
+	ic := s.m.interceptor
+	ctx = intercept.WithCall(ctx, toolName, input)
+	dec, matched := ic.Match(toolName, input)
+	if !matched {
+		if d, judged := ic.Judge(ctx, toolName, input); judged {
+			dec = d
+		} else {
+			return false, ""
+		}
+	}
+	switch dec.Action {
+	case "deny":
+		ic.Log(ctx, 0, dec, toolName, input, "denied")
+		return true, "【Disposition 平台管控·非目标防御】此调用被平台拦截。原因：" + dec.Message + "。此操作被禁止。"
+	case "ask":
+		ic.Log(ctx, 0, dec, toolName, input, "denied")
+		return true, "试运行命中需要人工审批的拦截规则：" + dec.Message + "（试运行不进入审批队列；请先调整规则或在会话中执行）"
+	case "allow":
+		ic.Log(ctx, 0, dec, toolName, input, "allowed")
+		return false, ""
+	}
+	return false, ""
 }
 
 // ---------- Python 解释器(检测 + 入库 + 覆盖) ----------
@@ -336,15 +419,19 @@ func (s *Server) runCommandTool(ctx context.Context, execRaw json.RawMessage, pa
 		return actool.Errorf("command 为空"), nil
 	}
 	cmd := renderTemplate(spec.Command, params, shellQuote)
-	// 复用 Bash 也在用的底层 run(经 Bash CoreTool.Call):自动继承安全 floor/超时/
-	// 代理 env/输出溢出。工具与 Bash 平级、共用底层,不经过 Bash 这个工具让模型调。
-	bashIn, _ := json.Marshal(map[string]any{"command": cmd})
+	// 与内置 Bash 同语义（经 agent.WrapBash 处理 Windows 语法/编码），
+	// 但改用进程组隔离执行器：超时/取消时按进程树终止，输出有字节上限。
+	bashArgs := map[string]any{"command": cmd}
+	if spec.TimeoutMs > 0 {
+		bashArgs["timeout_ms"] = spec.TimeoutMs
+	}
+	bashIn, _ := json.Marshal(bashArgs)
 	if spec.TimeoutMs > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeoutOr(spec.TimeoutMs, 120000))
 		defer cancel()
 	}
-	return actool.NewBash().Call(ctx, bashIn, tc)
+	return newIsolatedBashTool().Call(ctx, bashIn, tc)
 }
 
 // ---------- script(仅 Python):临时文件 + stdin JSON + env ----------
@@ -377,6 +464,7 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 // execPython writes the code to a temp .py under workDir/.tools, runs it via interp
 // with the params JSON on stdin + scalar params mirrored to TOOL_<NAME> env, and
 // returns combined stdout+stderr (with a timeout/exit note). Standalone + testable.
+// 子进程放进独立进程组：超时/取消时先温和终止再强杀整个进程树，输出有字节上限。
 func execPython(ctx context.Context, interp, key, code string, params map[string]any, workDir string, sessionEnv []string, timeout time.Duration) (string, error) {
 	toolsDir := filepath.Join(workDir, ".tools")
 	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
@@ -394,24 +482,23 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 	}
 	f.Close()
 
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	c := exec.CommandContext(runCtx, interp, tmp)
-	c.Dir = workDir
-	c.Env = append(os.Environ(), sessionEnv...) // 会话代理 env
-	for k, v := range params {                  // 标量参数镜像成 TOOL_<NAME>
+	env := make([]string, 0, len(sessionEnv)+len(params))
+	env = append(env, sessionEnv...) // 会话代理 env
+	for k, v := range params {       // 标量参数镜像成 TOOL_<NAME>
 		if sv, ok := scalarStr(v); ok {
-			c.Env = append(c.Env, "TOOL_"+strings.ToUpper(k)+"="+sv)
+			env = append(env, "TOOL_"+strings.ToUpper(k)+"="+sv)
 		}
 	}
 	pj, _ := json.Marshal(params)
-	c.Stdin = bytes.NewReader(pj) // 参数 JSON 走 stdin
-	out, err := c.CombinedOutput()
-	body := string(out)
-	if runCtx.Err() == context.DeadlineExceeded {
+	res := runIsolatedProcess(ctx, workDir, env, pj, timeout, interp, tmp)
+	body := res.Output
+	switch {
+	case res.TimedOut:
 		body += "\n... [超时终止] ..."
-	} else if err != nil {
-		body += "\n[exit: " + err.Error() + "]"
+	case res.Cancelled:
+		body += "\n... [已取消] ..."
+	case res.Err != nil:
+		body += "\n[exit: " + res.Err.Error() + "]"
 	}
 	return body, nil
 }

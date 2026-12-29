@@ -54,6 +54,8 @@ type WebSearchOpts struct {
 
 type Worker struct {
 	findingRecorder FindingRecorder
+	finder          FindingSearcher
+	knowledge       KnowledgeSearcher
 	prov            llm.Provider
 	model           string
 	workDir         string
@@ -386,6 +388,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	tsx := NewToolSet(ts, name)
 	tsx.SetFindingRecorder(w.findingRecorder)
+	tsx.SetFindingSearcher(w.finder)
+	tsx.SetKnowledgeSearcher(w.knowledge)
 	tsx.SetTaskID(taskID)
 	approvedServices := approvedTaskServiceProfiles(intent)
 	tsx.SetApprovedTaskServices(approvedServices)
@@ -430,6 +434,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
 	overview := renderWorkerGraphOverview(tsx.graphOverviewData())
 	sysBody := workerSystem(runProxyAddr, w.proxyCACert, w.workDir, runDir)
+	sysBody += backgroundTaskSection()
 	if networkRestricted {
 		sysBody += "\n\n【红队专项执行约束】使用完整测试工具链完成当前意图。只测试已确认资产；CDN、WAF 与共享入口 IP 仅作关联地址，禁止把它们作为独立 IP 扫描目标。不得绕过任务出口、拦截规则或 WAF 暂停状态。"
 		if len(approvedServices) == 0 {
@@ -443,6 +448,14 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	// 意图块 → 意图锚定资产块 → 启动指令，依次追加到 system 尾部（与 constraintBlock 同一套追加法）。
 	sysBody += renderIntentTask(intent)
+	// M8-C：按意图文本检索平台历史同类漏洞并注入（只读参考，抽不到关键词/无命中则不加）。
+	if blk := findingRecallBlock(w.finder, taskID, string(intent.Payload)); blk != "" {
+		sysBody += blk
+	}
+	// 知识库 RAG：按意图文本检索平台安全知识库并注入（只读参考，无命中/开关关闭则不加）。
+	if blk := recallKnowledgeBlock(ctx, w.knowledge, kbRecallTopK, string(intent.Payload)); blk != "" {
+		sysBody += blk
+	}
 	if as != nil {
 		if ids := intentAssetIDs(intent); len(ids) > 0 {
 			if assets, err := as.GetByIDs(ids); err == nil && len(assets) > 0 {

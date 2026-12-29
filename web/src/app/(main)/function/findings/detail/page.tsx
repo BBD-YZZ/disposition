@@ -203,9 +203,10 @@ function FindingDetailInner() {
               </>
             }
             actions={
-              <Button asChild variant="ghost" size="icon" className="size-7">
+              <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 px-2.5" title={backLabel}>
                 <Link href={backHref}>
-                  <ArrowLeftIcon />
+                  <ArrowLeftIcon className="size-4" />
+                  <span>返回发现</span>
                 </Link>
               </Button>
             }

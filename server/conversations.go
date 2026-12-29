@@ -78,6 +78,11 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		AgentKey     string `json:"agent_key"`
 		Title        string `json:"title"`
 		LLMProfileID *int64 `json:"llm_profile_id"`
+		Mode         string `json:"mode"` // 可选：single(默认) | plan_execute | supervisor
+		// 可选：并行派发开关（仅 supervisor 生效）。
+		ParallelSubAgents *bool `json:"parallel_subagents"`
+		// 可选：从零上下文（仅 supervisor 生效）。
+		FreshContext *bool `json:"fresh_context"`
 	}
 	if !decodeConversationRequest(w, r, &req) {
 		return
@@ -114,10 +119,32 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, fmt.Sprintf("标题最多 %d 个字符", maxConversationTitleRunes))
 		return
 	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		mode = "single"
+	}
+	if mode != "single" && mode != "plan_execute" && mode != "supervisor" {
+		writeErr(w, 400, "mode 只能是 single、plan_execute 或 supervisor")
+		return
+	}
 	c, err := pg.CreateConversation(req.AgentKey, title, req.LLMProfileID)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
+	}
+	if mode != "single" || req.ParallelSubAgents != nil || req.FreshContext != nil {
+		patch := db.ConversationPatch{ParallelSubAgents: req.ParallelSubAgents, FreshContext: req.FreshContext}
+		if mode != "single" {
+			patch.Mode = &mode
+		}
+		updated, uerr := pg.UpdateConversation(c.ID, patch)
+		if uerr != nil {
+			writeErr(w, 500, uerr.Error())
+			return
+		}
+		if updated != nil {
+			c = updated
+		}
 	}
 	writeJSON(w, 200, c)
 }
@@ -177,13 +204,26 @@ func (s *Server) pgRenameConversation(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Title  *string `json:"title"`
 		Pinned *bool   `json:"pinned"`
+		Mode   *string `json:"mode"` // single | plan_execute | supervisor
+		// 并行派发开关（仅 supervisor 生效）。
+		ParallelSubAgents *bool `json:"parallel_subagents"`
+		// 从零上下文开关（仅 supervisor 生效）。
+		FreshContext *bool `json:"fresh_context"`
 	}
 	if !decodeConversationRequest(w, r, &req) {
 		return
 	}
-	if req.Title == nil && req.Pinned == nil {
-		writeErr(w, 400, "至少需要提供 title 或 pinned")
+	if req.Title == nil && req.Pinned == nil && req.Mode == nil && req.ParallelSubAgents == nil && req.FreshContext == nil {
+		writeErr(w, 400, "至少需要提供 title、pinned、mode、parallel_subagents 或 fresh_context")
 		return
+	}
+	if req.Mode != nil {
+		mode := strings.ToLower(strings.TrimSpace(*req.Mode))
+		if mode != "single" && mode != "plan_execute" && mode != "supervisor" {
+			writeErr(w, 400, "mode 只能是 single、plan_execute 或 supervisor")
+			return
+		}
+		req.Mode = &mode
 	}
 	if req.Title != nil {
 		title := strings.TrimSpace(*req.Title)
@@ -197,7 +237,7 @@ func (s *Server) pgRenameConversation(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Title = &title
 	}
-	updated, err := pg.UpdateConversation(c.ID, db.ConversationPatch{Title: req.Title, Pinned: req.Pinned})
+	updated, err := pg.UpdateConversation(c.ID, db.ConversationPatch{Title: req.Title, Pinned: req.Pinned, Mode: req.Mode, ParallelSubAgents: req.ParallelSubAgents, FreshContext: req.FreshContext})
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -666,6 +706,7 @@ func (s *Server) conversationRunContext(id int64, busyKey string) (context.Conte
 }
 
 func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelCauseFunc, c *db.Conversation, msg, busyKey string) {
+	runStart := time.Now()
 	defer func() {
 		cancel(agent.AbortChatTurnFinished)
 		s.chatMu.Lock()
@@ -725,23 +766,114 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 		webSearch = a.WebSearch
 	}
 	sessionID := s.convBusyKey(c.ID) // "conv-<id>" transcript session
-	emit := func(rec db.Activity) {
-		if _, err := pg.AppendConvActivity(c.ID, rec); err != nil {
-			log.Printf("[conv %d] append activity failed: %v", c.ID, err)
+	// 知识库 RAG 自动检索用本轮原始输入（含附件清单）；下面的黑板/知识块都会改写 msg，
+	// 这里先留一份原始文本作为检索查询，避免把平台提示词也当成用户问题去检索。
+	kbQuery := msg
+	// 会话还没绑任务时，先按本轮指令自动建一个任务（单兵 / 计划执行 / 专家协作都生效）：
+	// 否则漏洞/资产只会落在会话证据目录，任务中心与指挥舱看不到任何东西。
+	// reporter/retester 等系统会话由 autoTaskConversation 排除。放在黑板注入之前，任务命名才取得到用户原话。
+	s.ensureOrchestrationTask(c, msg)
+	// 编排模式的项目级事实黑板：按用户首条目标绑定 project_key，只对编排注入。
+	if c.Mode == db.ConversationModePlanExecute || c.Mode == db.ConversationModeSupervisor {
+		s.ensureOrchestrationProject(c, msg)
+	}
+	// M6 上下文治理：先落快照（transcript 过大时），再把事实黑板注入本轮输入。
+	// 黑板在 transcript 被压缩后仍保留关键约束，注入失败不影响对话。
+	s.snapshotTranscript(c.ID, sessionID)
+	// 专家协作从零模式不注入本会话历史事实黑板，避免复用旧上下文。
+	if !supervisorFreshContext(c) {
+		if board := s.factBoardPrompt(c.ID); board != "" {
+			msg = board + "\n\n" + msg
 		}
+	}
+	if c.Mode == db.ConversationModePlanExecute || c.Mode == db.ConversationModeSupervisor {
+		if pb := s.projectContextPromptBlock(s.conversationProjectKey(c.ID)); pb != "" {
+			msg = pb + "\n\n" + msg
+		}
+		// 资产联动情报块：仅编排/专家协作注入，single 不读取、不拼接。
+		if vb := s.vulnIntelAssetPromptBlock(c); vb != "" {
+			msg = vb + "\n\n" + msg
+		}
+	}
+	// 知识库 RAG：仅计划执行 / 专家协作模式注入（优化只作用于这两类编排；单兵对话保持原版上下文）。
+	// 默认关闭，开关开启后按本轮原始输入检索平台知识库并前置参考片段；复测会话不注入。
+	if (c.Mode == db.ConversationModePlanExecute || c.Mode == db.ConversationModeSupervisor) && c.AgentKey != db.FindingRetestAgentKey {
+		kctx, kcancel := context.WithTimeout(ctx, 8*time.Second)
+		kbBlock := agent.KnowledgeRecallBlock(kctx, s, kbQuery)
+		kcancel()
+		if kbBlock != "" {
+			msg = kbBlock + "\n\n" + msg
+		}
+	}
+	// 会话若已绑定任务（含智能对话单兵自动创建的任务），挂上任务写入工具并把活动镜像到任务时间线。
+	// reporter/retester 系统会话不注入；项目黑板与漏洞情报仍只对编排注入。
+	ctx, boundExpID := s.withBoundTaskTools(ctx, c)
+	ctx = s.withProjectFacts(ctx, c)
+	ctx = s.withVulnIntel(ctx, c)
+	emit := s.conversationEmit(c, boundExpID)
+	// 编排模式（plan_execute / supervisor）额外套一层 token 预算：子会话叠加容易失控，
+	// 超预算时优雅中止本轮；single 不包装，行为与之前完全一致。
+	var orchTokens func() int
+	if c.Mode == db.ConversationModePlanExecute || c.Mode == db.ConversationModeSupervisor {
+		var usage func() int
+		emit, usage = budgetedEmitWithUsage(emit, orchestrationTokenBudget, func(err error) { cancel(err) })
+		orchTokens = usage
+		// 编排内 HITL：把绑定任务与执行方挂到 ctx 上，ask 规则命中的审批记录归属任务，
+		// 审批请求卡片进主泳道。
+		ctx = s.orchestrationInterceptContext(ctx, c, "编排任务", emit)
+	} else if boundExpID > 0 {
+		// 单兵对话绑定了任务时，审批记录同样归属该任务；未绑定（如 reporter/retester）保持原样。
+		ctx = s.orchestrationInterceptContext(ctx, c, "智能对话", emit)
 	}
 	// On a manual stop ctx is cancelled; Chat already emits a clean "已手动停止"
 	// step, so skip the raw-error entry — only surface genuine failures.
-	if _, err := ca.Chat(ctx, c.AgentKey, sessionID, msg, maxTurns, maxDuration, webSearch, emit); err != nil {
-		finishReason = err.Error()
+	// plan_execute 走计划编排器（规划→顺序执行→汇总）；supervisor 走专家协作
+	// （主管决定 → 派发子角色 → 收尾）；其余保持原来的单兵单轮执行，行为不变。
+	var runErr error
+	switch c.Mode {
+	case db.ConversationModePlanExecute:
+		runErr = s.runPlanExecute(ctx, c, ca, msg, sessionID, maxTurns, maxDuration, webSearch, emit)
+	case db.ConversationModeSupervisor:
+		runErr = s.runSupervisor(ctx, c, ca, msg, sessionID, maxTurns, maxDuration, webSearch, emit)
+	default:
+		_, runErr = ca.Chat(ctx, c.AgentKey, sessionID, msg, maxTurns, maxDuration, webSearch, emit)
+	}
+	if orchTokens != nil {
+		log.Printf("[conv %d] 编排轮次结束 mode=%s tokens≈%d/%d err=%v",
+			c.ID, c.Mode, orchTokens(), orchestrationTokenBudget, runErr)
+	}
+	if runErr != nil {
+		finishReason = runErr.Error()
 		if ctx.Err() == nil {
 			_, _ = pg.AppendConvActivity(c.ID, db.Activity{Worker: c.AgentKey, Kind: "text", IsError: true,
-				Summary: "（出错：" + err.Error() + "）", Detail: err.Error()})
+				Summary: "（出错：" + runErr.Error() + "）", Detail: runErr.Error()})
 		}
 	} else {
 		finishStatus, finishReason = "completed", ""
+		// 编排顺利跑完：把自动关联的任务标记完成，任务中心不再停留在 created。
+		s.finishOrchestrationTask(c)
+	}
+	// 编排轮次收尾：若本轮触发过人工审批，补一条汇总活动（没触发则不写）。
+	if c.Mode != db.ConversationModeSingle {
+		s.emitOrchestrationApprovalSummary(c, emit, runStart)
 	}
 	_ = pg.TouchConversation(c.ID)
+}
+
+// recoverInterruptedOrchestration 在启动时把上次进程遗留的 running 计划/子 Agent 标为
+// interrupted：它们已经没有存活的 goroutine，留着 running 会让前端永远转圈且无法重跑。
+func (s *Server) recoverInterruptedOrchestration() {
+	if s.m == nil || s.m.pg == nil {
+		return
+	}
+	plans, steps, subagents, approvals, err := s.m.pg.MarkInterruptedOrchestration()
+	if err != nil {
+		log.Printf("[conv] 标记中断的编排状态失败: %v", err)
+		return
+	}
+	if plans+steps+subagents+approvals > 0 {
+		log.Printf("[conv] 重启恢复：%d 个计划、%d 个计划步骤、%d 个子 Agent 标记为 interrupted，%d 条待审批自动关闭", plans, steps, subagents, approvals)
+	}
 }
 
 // triggerBehavior is an agent's cached P3 trigger post-processing策略 (see the

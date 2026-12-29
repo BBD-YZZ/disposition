@@ -121,15 +121,20 @@ func (sc *Scheduler) step() {
 	if err != nil {
 		return
 	}
-	if len(triggers) == 0 {
+	wfTriggers, wfErr := sc.pg.ListEnabledWorkflowTriggers()
+	if wfErr != nil {
+		log.Printf("[scheduler] 读取工作流触发器失败: %v", wfErr)
+	}
+	if len(triggers) == 0 && len(wfTriggers) == 0 {
 		return
 	}
 	sc.fireIntervals(triggers)
-	sc.fireFindings(triggers)
+	sc.fireWorkflowIntervals(wfTriggers)
+	sc.fireFindings(triggers, wfTriggers)
 	sc.fireGoals(triggers)
 	sc.fireTaskTimeouts(triggers)
 	sc.fireToolCalls(triggers)
-	sc.fireTaskCreates(triggers)
+	sc.fireTaskCreates(triggers, wfTriggers)
 	sc.recoverIncompleteFindingReports(triggers)
 }
 
@@ -185,13 +190,55 @@ func (sc *Scheduler) fireIntervals(triggers []*db.AgentTrigger) {
 	}
 }
 
+// fireWorkflowIntervals 触发到期的工作流定时触发器（LastFire 为空或距上次触发已满 IntervalSec）。
+func (sc *Scheduler) fireWorkflowIntervals(triggers []*db.WorkflowTrigger) {
+	now := time.Now()
+	for _, tr := range triggers {
+		if tr.IntervalSec <= 0 {
+			continue
+		}
+		due := tr.LastFire == nil || now.Sub(*tr.LastFire) >= time.Duration(tr.IntervalSec)*time.Second
+		if !due {
+			continue
+		}
+		_ = sc.pg.TouchWorkflowTriggerFire(tr.ID)
+		base := strings.TrimSpace(tr.IntervalMessage)
+		if base == "" {
+			base = "定时触发：请按本工作流执行任务"
+		}
+		message := base + "\n\n【本次为定时触发】" + now.Format(" 2006-01-02 15:04:05 MST")
+		info := map[string]any{
+			"type": "interval", "source": "workflow_trigger", "trigger_id": tr.ID, "at": now.Format(time.RFC3339),
+		}
+		sc.fireWorkflowTrigger(tr, message, info)
+	}
+}
+
+// fireWorkflowTrigger 用触发器启动工作流运行；失败仅记日志（已有运行中/待审批任务时静默跳过）。
+func (sc *Scheduler) fireWorkflowTrigger(tr *db.WorkflowTrigger, message string, trigger map[string]any) {
+	if tr == nil {
+		return
+	}
+	if _, err := sc.s.startWorkflowTriggerRun(tr.WorkflowID, message, trigger); err != nil {
+		if !strings.Contains(err.Error(), "跳过本次触发") {
+			log.Printf("[scheduler] 工作流触发器 %d（workflow#%d）启动失败: %v", tr.ID, tr.WorkflowID, err)
+		}
+	}
+}
+
 // fireFindings fires on_finding triggers for findings above the persisted
 // watermark (monotonic node id → no double-fire across restarts).
-func (sc *Scheduler) fireFindings(triggers []*db.AgentTrigger) {
+func (sc *Scheduler) fireFindings(triggers []*db.AgentTrigger, wfTriggers []*db.WorkflowTrigger) {
 	var want []*db.AgentTrigger
 	for _, tr := range triggers {
 		if tr.OnFinding {
 			want = append(want, tr)
+		}
+	}
+	var wantWf []*db.WorkflowTrigger
+	for _, tr := range wfTriggers {
+		if tr.OnFinding {
+			wantWf = append(wantWf, tr)
 		}
 	}
 	last, _ := strconv.ParseInt(sc.mustState(schedKeyLastFinding), 10, 64)
@@ -207,13 +254,31 @@ func (sc *Scheduler) fireFindings(triggers []*db.AgentTrigger) {
 		if e.NodeID > maxID {
 			maxID = e.NodeID
 		}
-		if len(want) == 0 {
+		if len(want) == 0 && len(wantWf) == 0 {
 			continue
 		}
-		msgCtx := fmt.Sprintf("\n\n【本次由任务发现 finding 触发】\n发现: [%s/%s] %s",
-			e.VulnClass, e.Severity, e.Summary)
-		for _, tr := range want {
-			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("finding 触发 · task#%d", e.TaskID), tr.FindingMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
+		if len(want) > 0 {
+			msgCtx := fmt.Sprintf("\n\n【本次由任务发现 finding 触发】\n发现: [%s/%s] %s",
+				e.VulnClass, e.Severity, e.Summary)
+			for _, tr := range want {
+				sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("finding 触发 · task#%d", e.TaskID), tr.FindingMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
+			}
+		}
+		if len(wantWf) > 0 {
+			msgCtx := fmt.Sprintf("\n\n【本次由任务发现 finding 触发】\n任务: #%d %s\n目标: %s\n发现: [%s/%s] %s",
+				e.TaskID, e.TaskDesc, e.TaskGoal, e.VulnClass, e.Severity, e.Summary)
+			info := map[string]any{
+				"type": "finding", "source": "workflow_trigger", "task_id": e.TaskID,
+				"vulnclass": e.VulnClass, "severity": e.Severity, "summary": e.Summary,
+				"task_description": e.TaskDesc, "task_goal": e.TaskGoal,
+			}
+			for _, tr := range wantWf {
+				base := strings.TrimSpace(tr.FindingMessage)
+				if base == "" {
+					base = "发现新漏洞：请按本工作流执行后续处理"
+				}
+				sc.fireWorkflowTrigger(tr, base+msgCtx, info)
+			}
 		}
 	}
 	_ = sc.pg.SetSchedState(schedKeyLastFinding, strconv.FormatInt(maxID, 10))
@@ -287,11 +352,17 @@ func (sc *Scheduler) fireTaskTimeouts(triggers []*db.AgentTrigger) {
 
 // fireTaskCreates fires on_task_create triggers for tasks newly created above the
 // persisted watermark (task id → no double-fire across restarts).
-func (sc *Scheduler) fireTaskCreates(triggers []*db.AgentTrigger) {
+func (sc *Scheduler) fireTaskCreates(triggers []*db.AgentTrigger, wfTriggers []*db.WorkflowTrigger) {
 	var want []*db.AgentTrigger
 	for _, tr := range triggers {
 		if tr.OnTaskCreate {
 			want = append(want, tr)
+		}
+	}
+	var wantWf []*db.WorkflowTrigger
+	for _, tr := range wfTriggers {
+		if tr.OnTaskCreate {
+			wantWf = append(wantWf, tr)
 		}
 	}
 	last, _ := strconv.ParseInt(sc.mustState(schedKeyLastTaskCreate), 10, 64)
@@ -305,12 +376,28 @@ func (sc *Scheduler) fireTaskCreates(triggers []*db.AgentTrigger) {
 		if e.NodeID > maxID {
 			maxID = e.NodeID
 		}
-		if len(want) == 0 {
+		if len(want) == 0 && len(wantWf) == 0 {
 			continue
 		}
-		msgCtx := "\n\n【本次由任务创建触发】"
-		for _, tr := range want {
-			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("任务创建触发 · task#%d", e.TaskID), tr.TaskCreateMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
+		if len(want) > 0 {
+			msgCtx := "\n\n【本次由任务创建触发】"
+			for _, tr := range want {
+				sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("任务创建触发 · task#%d", e.TaskID), tr.TaskCreateMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
+			}
+		}
+		if len(wantWf) > 0 {
+			msgCtx := fmt.Sprintf("\n\n【本次由任务创建触发】\n任务: #%d %s\n目标: %s", e.TaskID, e.TaskDesc, e.TaskGoal)
+			info := map[string]any{
+				"type": "task_create", "source": "workflow_trigger", "task_id": e.TaskID,
+				"task_description": e.TaskDesc, "task_goal": e.TaskGoal,
+			}
+			for _, tr := range wantWf {
+				base := strings.TrimSpace(tr.TaskCreateMessage)
+				if base == "" {
+					base = "有新任务创建：请按本工作流执行处理"
+				}
+				sc.fireWorkflowTrigger(tr, base+msgCtx, info)
+			}
 		}
 	}
 	_ = sc.pg.SetSchedState(schedKeyLastTaskCreate, strconv.FormatInt(maxID, 10))

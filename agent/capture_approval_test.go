@@ -14,6 +14,55 @@ import (
 	"github.com/BBD-YZZ/disposition/intercept"
 )
 
+// TestAskScopeGatesApproval pins the M7-E scope semantics: ask only blocks where
+// the configured scope says it may. Background tasks (convID==0) are excluded from
+// "chat" on purpose — blocking there makes every step wait out the timeout.
+func TestAskScopeGatesApproval(t *testing.T) {
+	dsn, _, err := db.DSN()
+	if err != nil {
+		t.Skip("no test database configured")
+	}
+	d, err := db.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	ic := intercept.New(d)
+	prior := ic.AskScope()
+	t.Cleanup(func() { _ = ic.SetAskScope(prior) })
+
+	if got := ic.AskScope(); got == "" {
+		t.Fatal("AskScope 不应返回空字符串")
+	}
+	if err := ic.SetAskScope("off"); err != nil {
+		t.Fatal(err)
+	}
+	if ic.AllowsAsk(0) || ic.AllowsAsk(12) {
+		t.Fatal("off 作用域下任何场景都不应阻塞等待审批")
+	}
+	if err := ic.SetAskScope("chat"); err != nil {
+		t.Fatal(err)
+	}
+	if ic.AllowsAsk(0) {
+		t.Fatal("chat 作用域不应在无会话的后台任务里阻塞")
+	}
+	if !ic.AllowsAsk(12) {
+		t.Fatal("chat 作用域应让交互会话阻塞等待审批")
+	}
+	if err := ic.SetAskScope("all"); err != nil {
+		t.Fatal(err)
+	}
+	if !ic.AllowsAsk(0) || !ic.AllowsAsk(12) {
+		t.Fatal("all 作用域应让会话与后台任务都阻塞等待审批")
+	}
+	if err := ic.SetAskScope("bogus"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ic.AskScope(); got != "off" {
+		t.Fatalf("非法取值应回落到 off，got %q", got)
+	}
+}
+
 // Exercise the actual SDK event -> hook -> execution -> result path. No real
 // model or command is used; the probe tool only returns a fixed string.
 func TestCaptureApprovalLifecycle(t *testing.T) {
@@ -33,6 +82,12 @@ func TestCaptureApprovalLifecycle(t *testing.T) {
 	}
 	priorConfig := ic.GetJudgeConfig()
 	t.Cleanup(func() { _ = ic.SetEnabledTools(priorTools); _ = ic.SetJudgeConfig(priorConfig) })
+	// M7-E：ask 默认作用域是 off（降级放行），审批生命周期测试必须显式打开。
+	priorScope := ic.AskScope()
+	t.Cleanup(func() { _ = ic.SetAskScope(priorScope) })
+	if err := ic.SetAskScope("all"); err != nil {
+		t.Fatal(err)
+	}
 	if err := ic.SetEnabledTools([]string{"ApprovalAuditProbe"}); err != nil {
 		t.Fatal(err)
 	}

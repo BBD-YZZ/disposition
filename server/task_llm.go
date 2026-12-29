@@ -477,22 +477,21 @@ func isRetryableStreamError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if isQuotaExhaustedError(err) {
+	if isQuotaExhaustedError(err) || agent.IsContextOverflowError(err) {
 		return false
 	}
 	s := strings.ToLower(err.Error())
-	if strings.Contains(s, "too long") || strings.Contains(s, "context length") ||
-		strings.Contains(s, "context_length") || strings.Contains(s, "maximum context") ||
-		strings.Contains(s, "status 413") {
-		return false
+	// 显式 HTTP 状态码：仅 408/409/425/429 与 5xx 视为可重试；其余 4xx 属于确定性拒绝。
+	if _, ok := agent.ModelErrorHTTPStatus(s); ok {
+		return agent.IsTransientModelError(err)
 	}
+	// 无状态码（传输 reset/EOF/timeout、流内 error 事件如 anthropic overloaded_error 等）
+	// 保持原有宽口径重试；文本中明确出现不可重试 4xx 时仍不重试。
 	for _, code := range []string{"status 400", "status 401", "status 403", "status 404", "status 422"} {
 		if strings.Contains(s, code) {
 			return false
 		}
 	}
-	// 其余(传输 reset/EOF/timeout、408/429/5xx、流内 error 事件如 anthropic
-	// overloaded_error 等)一律视为瞬时,允许重试。
 	return true
 }
 
@@ -608,6 +607,8 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	window := workerRuntime.CompactionWindow()
 	wk := agent.NewWorker(workerRuntime, "task-router", s.m.dir, tx, window, s.agentMaxTurns("worker"))
 	wk.SetFindingRecorder(s.evidenceStore())
+	wk.SetFindingSearcher(s.m.pg) // M8-B：跨任务历史发现检索
+	wk.SetKnowledgeSearcher(s)    // 平台安全知识库 RAG 检索
 	wk.SetCompactionWindowResolver(workerRuntime.CompactionWindow)
 	wk.SetNonStreaming(workerRuntime.nonStreaming) // 按任务当前激活 profile 的流式开关(每轮读)
 	wk.SetMaxTokens(workerRuntime.maxTokens)       // 同上,输出上限也跟随当前激活 profile
@@ -618,6 +619,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	wk.SetConstraintInject(s.constraintInjectWorker) // 操作约束注入 worker(可配置,默认开)
 	pl := agent.NewPlanner(plannerRuntime, "task-router", s.m.dir, tx, plannerRuntime.CompactionWindow(), s.agentMaxTurns("planner"))
 	pl.SetFindingRecorder(s.evidenceStore())
+	pl.SetKnowledgeSearcher(s) // 平台安全知识库 RAG 检索
 	pl.SetCompactionWindowResolver(plannerRuntime.CompactionWindow)
 	pl.SetNonStreaming(plannerRuntime.nonStreaming)
 	pl.SetMaxTokens(plannerRuntime.maxTokens)
@@ -633,6 +635,8 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	pl.SetCompactor(agent.NewCompactor(plannerRuntime, "task-router"))
 	main := agent.NewMainAgent(mainRuntime, "task-router", s.m.dir, tx, mainRuntime.CompactionWindow(), s.agentMaxTurns("mainagent"))
 	main.SetFindingRecorder(s.evidenceStore())
+	main.SetFindingSearcher(s.m.pg) // M8-B
+	main.SetKnowledgeSearcher(s)    // 平台安全知识库 RAG 检索
 	main.SetCompactionWindowResolver(mainRuntime.CompactionWindow)
 	main.SetNonStreaming(mainRuntime.nonStreaming)
 	main.SetMaxTokens(mainRuntime.maxTokens)

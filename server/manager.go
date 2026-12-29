@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	actool "github.com/Autumn-27/norma/tool"
@@ -22,6 +23,7 @@ import (
 	"github.com/BBD-YZZ/disposition/guard"
 	"github.com/BBD-YZZ/disposition/intercept"
 	"github.com/BBD-YZZ/disposition/traffic"
+	"github.com/BBD-YZZ/disposition/vulnintel"
 )
 
 // Task is one engagement: a description + goal + its own exploration store,
@@ -254,6 +256,19 @@ type Manager struct {
 	// capture is on it becomes the MITM's upstream; when capture is off it is
 	// injected into agent bash env / WebFetch directly. See ProxyAddr.
 	globalProxy string
+
+	// 漏洞情报库（只读查询面给编排/专家协作，后台同步只写 vuln_* 表）。
+	vulnintel         *vulnintel.Store
+	vulnSyncMu        sync.Mutex
+	vulnFastLaneMu    sync.Mutex
+	vulnGhsaMu        sync.Mutex
+	vulnLinkMu        sync.Mutex
+	vulnSyncRunning   atomic.Bool
+	vulnSyncStartedAt atomic.Int64
+	vulnSyncCancel    atomic.Value // context.CancelFunc
+	vulnSyncPhase     atomic.Value // string
+	vulnStop          chan struct{}
+	vulnStopOnce      sync.Once
 }
 
 // Settings keys the UI toggles at runtime.
@@ -284,6 +299,16 @@ const (
 	// agent(planner/worker/主 agent/对话)由 noa 接管上下文压缩,取代内置 compaction。
 	// 每 run 读一次,切换只影响之后启动的 run。
 	settingNoaCompaction = "noa_compaction"
+	// settingToolDeferBuiltin 开启后，非核心工具的 schema 不再每轮随请求发送，
+	// 模型先用 SearchExtraTools 检索、再用 ExecuteExtraTool 调用（M7 工具治理）。
+	settingToolDeferBuiltin = "tool_defer_builtin"
+	// settingFindingRecall 开启后，planner/worker 每轮按目标与意图自动检索平台历史同类漏洞
+	// 并注入上下文（M8-C 检索注入）。默认开启：纯只读、单轮有字符上限；关闭后 agent 仍可
+	// 自己调 search_findings 工具主动检索。
+	settingFindingRecall = "finding_recall_inject"
+	// settingSkillInlineMax 是技能正文的单次注入字符上限（0=不截断，缺省 8000）。
+	// 每轮装配 Skill 工具时读取，改设置对下一轮生效（M9-A 技能渐进式加载）。
+	settingSkillInlineMax = "skill_inline_max"
 	// defaultWebSearchBackend is used when web search is on but no backend was picked.
 	defaultWebSearchBackend = "ddgs"
 	// deepSeekWebSearchBackend borrows the active LLM profile instead of its own
@@ -450,6 +475,11 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		}
 	}
 	m.enrich = enrich.New(m.assets, m.ProxyAddr, 4)
+	// 漏洞情报库：只读查询面给编排/专家协作。后台同步循环启动后先等待，再按配置决定是否真正拉取。
+	m.vulnintel = vulnintel.New(pg)
+	m.vulnStop = make(chan struct{})
+	go m.runVulnIntelLoop()
+	go m.runVulnIntelFastLane()
 	// Reconcile the seeded browser MCP with the persisted capture state, so a
 	// restart with capture already on keeps Playwright routed through the proxy.
 	m.syncBrowserMCPProxy()
@@ -812,6 +842,11 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 
 func (m *Manager) Close() error {
 	m.closeOnce.Do(func() {
+		m.vulnStopOnce.Do(func() {
+			if m.vulnStop != nil {
+				close(m.vulnStop)
+			}
+		})
 		m.serverMu.Lock()
 		m.closing = true
 		servers := make([]*Server, 0, len(m.servers))
@@ -957,6 +992,61 @@ func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.Task
 	m.tasks[t.ID] = t
 	m.active = t.ID
 	m.mu.Unlock()
+	return t, nil
+}
+
+// AdoptTaskForSpawn 把智能对话自动创建的占位任务接管为 spawn_task 的执行任务，
+// 并同步刷新内存句柄的名称/描述/目标/超时/LLM 链，使任务中心与引擎看到同一份信息。
+func (m *Manager) AdoptTaskForSpawn(taskID, description, goal string, opts pgdb.TaskCreateOptions) (*Task, error) {
+	id, err := strconv.ParseInt(taskID, 10, 64)
+	if err != nil || id <= 0 {
+		return nil, fmt.Errorf("task not found")
+	}
+	m.taskStateMu.Lock()
+	defer m.taskStateMu.Unlock()
+	if err := m.pg.AdoptAutoTaskForSpawn(id, description, goal, opts); err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	t := m.tasks[taskID]
+	m.mu.RUnlock()
+	if t == nil {
+		// 占位任务理论上已在内存里；若缺失则从库加载，避免“库已接管却返回 nil 导致再建一条”。
+		pt, getErr := m.pg.GetTask(id)
+		if getErr != nil {
+			return nil, getErr
+		}
+		if pt == nil {
+			return nil, fmt.Errorf("task not found")
+		}
+		t = taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+		m.mu.Lock()
+		m.tasks[taskID] = t
+		m.mu.Unlock()
+	}
+	var active *int64
+	if len(opts.LLMProfileIDs) > 0 {
+		pid := opts.LLMProfileIDs[0]
+		active = &pid
+	}
+	state := "default"
+	if active != nil {
+		state = "ready"
+	}
+	heartbeat := opts.PlanHeartbeatSeconds
+	if heartbeat < pgdb.MinPlanHeartbeatSeconds {
+		heartbeat = pgdb.MinPlanHeartbeatSeconds
+	}
+	t.updateLifecycle(func(ls *taskLifecycleState) {
+		ls.Name = opts.Name
+		ls.SourceTaskIDs = append([]int64(nil), opts.SourceTaskIDs...)
+	})
+	t.Description = description
+	t.Goal = goal
+	t.TimeoutSeconds = opts.TimeoutSeconds
+	t.PlanHeartbeatSeconds = heartbeat
+	revision := t.llmStateSnapshot().ChainRevision + 1
+	t.setLLMState(active, active, opts.LLMProfileIDs, revision, state, "")
 	return t, nil
 }
 

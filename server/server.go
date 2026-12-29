@@ -67,6 +67,11 @@ type Server struct {
 	cyberspace      *cyberspaceSearch
 	evidenceReviews sync.Map
 
+	// 知识库检索索引缓存：缓存启用文档的分块词元与向量，避免每次检索重复读库和分词；
+	// 文档新增/更新/启停/删除/重建索引后失效，下次检索懒加载重建（见 server/knowledge.go）。
+	kbCacheMu sync.Mutex
+	kbCache   *knowledgeIndexCache
+
 	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
 	// scheduler tick and an HTTP settings change / task creation can't both count
 	// free slots off the same snapshot and over-promote past the limit.
@@ -252,10 +257,11 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			return a.TaskTimeoutWrapupMaxTurns, true
 		}
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools) // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
-		domainReg := buildDomainReg(m.Assets())
-		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
-		seedPrompts(m.pg)          // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
-		s.seedOrchestrationTools() // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
+		domainReg := buildDomainReg(m.Assets(), m.pg, s)
+		wireTools(m.pg, domainReg)     // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
+		seedPrompts(m.pg)              // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
+		s.seedOrchestrationTools()     // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
+		s.seedSearchFindingsBindings() // M8-B:老库补 search_findings 的默认绑定(SeedTool 首插入不覆盖)
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
@@ -273,9 +279,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		// 漏洞 IM 推送投递引擎。与 Scheduler 并列但独立：推送的实时性要求(3s)
 		// 与触发器的业务节奏不同，且两者失败互不牵连——推送卡住不该影响 agent 触发。
 		s.goBackground(func() { newNotifier(s).Run(s.ctx) })
-		// Fill the tool cache for any enabled MCP that has none yet (notably the
-		// seeded browser MCP on first run). Async so it never blocks startup.
-		s.goBackground(s.discoverEmptyMCPsOnStartup)
+		// Keep MCP tool caches fresh: discover enabled servers that were never
+		// discovered, then re-scan periodically so tools added/renamed on the
+		// server show up without a manual refresh. Async so startup never blocks.
+		s.goBackground(s.mcpToolCacheLoop)
+		// 跨 run 复用 MCP 连接；后台按空闲 TTL 关闭长期不用的连接。
+		s.goBackground(func() { mcpPoolReaper(s.ctx) })
 		logSink.SetDB(s.ctx, m.pg, s.goBackground) // restore history and track async persistence through shutdown
 	}
 	// precedence: persisted DB config > env.
@@ -294,13 +303,16 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	} else {
 		log.Printf("[engine] no LLM provider configured — engine idle until set via /api/llm or env")
 	}
+	s.recoverInterruptedOrchestration()
+	s.recoverInterruptedWorkflowRuns()
 	s.restoreTaskRuntimes()
 	if m.pg != nil {
 		s.goBackground(func() { s.runWindowGuard(s.ctx) })
 	}
 	s.goBackground(s.reconcileConcurrency)
 	s.startTaskArchiveWorker()
-	s.wireInterceptReviewer() // LLM 兜底审批:未命中拦截规则的命令交给模型判定
+	s.wireInterceptReviewer()    // LLM 兜底审批:未命中拦截规则的命令交给模型判定
+	s.wireWorkflowApprovalHook() // 工作流 HITL 对接全局审批中心：裁决后唤醒等待中的运行
 	return s
 }
 
@@ -862,7 +874,34 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/exploration/tokens", s.tokenStats)
 	mux.HandleFunc("GET /api/tokens/daily", s.tokenDailyStats)
 	mux.HandleFunc("GET /api/tokens/conversations", s.conversationTokens)
-	mux.HandleFunc("GET /api/tokens/usage", s.pgUsageStats) // 全局 llm_usage 聚合（仪表盘新版视图）
+	mux.HandleFunc("GET /api/tokens/usage", s.pgUsageStats)                              // 全局 llm_usage 聚合（仪表盘新版视图）
+	mux.HandleFunc("GET /api/observability/metrics", s.pgObservabilityMetrics)           // 观测与成本看板
+	mux.HandleFunc("GET /api/attackchain", s.pgAttackChain)                              // 攻击链分析
+	mux.HandleFunc("POST /api/tasks/{id}/attackchain/promote", s.taskAttackChainPromote) // 攻击链成果沉淀到项目事实黑板
+	// 工作流（固定剧本）：定义 CRUD、保存前校验、自然语言草稿、运行/HITL/取消
+	mux.HandleFunc("GET /api/workflows", s.pgListWorkflows)
+	mux.HandleFunc("POST /api/workflows", s.pgCreateWorkflow)
+	mux.HandleFunc("POST /api/workflows/validate", s.pgValidateWorkflow)
+	mux.HandleFunc("POST /api/workflows/draft", s.pgDraftWorkflow)
+	mux.HandleFunc("POST /api/workflows/dry-run", s.pgDryRunWorkflow)
+	mux.HandleFunc("GET /api/llm/pricing", s.pgGetLLMPricing)
+	mux.HandleFunc("PUT /api/llm/pricing", s.pgSaveLLMPricing)
+	mux.HandleFunc("GET /api/workflows/tool-options", s.pgWorkflowToolOptions)
+	mux.HandleFunc("GET /api/workflows/{id}", s.pgGetWorkflow)
+	mux.HandleFunc("PUT /api/workflows/{id}", s.pgUpdateWorkflow)
+	mux.HandleFunc("DELETE /api/workflows/{id}", s.pgDeleteWorkflow)
+	mux.HandleFunc("POST /api/workflows/{id}/toggle", s.pgToggleWorkflow)
+	mux.HandleFunc("POST /api/workflows/{id}/runs", s.pgStartWorkflowRun)
+	mux.HandleFunc("GET /api/workflows/{id}/runs", s.pgListWorkflowRuns)
+	mux.HandleFunc("GET /api/workflows/{id}/triggers", s.pgListWorkflowTriggers)
+	mux.HandleFunc("POST /api/workflows/{id}/triggers", s.pgCreateWorkflowTrigger)
+	mux.HandleFunc("PUT /api/workflows/{id}/triggers/{tid}", s.pgUpdateWorkflowTrigger)
+	mux.HandleFunc("DELETE /api/workflows/{id}/triggers/{tid}", s.pgDeleteWorkflowTrigger)
+	// 运行记录查询/审批/取消走独立的 /api/workflow-runs/{runId}：
+	// /api/workflows/runs/{runId} 会与 /api/workflows/{id}/runs 在 ServeMux 中产生歧义。
+	mux.HandleFunc("GET /api/workflow-runs/{runId}", s.pgGetWorkflowRun)
+	mux.HandleFunc("POST /api/workflow-runs/{runId}/hitl", s.pgDecideWorkflowHitl)
+	mux.HandleFunc("POST /api/workflow-runs/{runId}/cancel", s.pgCancelWorkflowRun)
 
 	mux.HandleFunc("GET /api/audit", s.getAudit)
 	mux.HandleFunc("POST /api/gc", s.gc)
@@ -893,7 +932,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/notify/deliveries", s.notifyListDeliveries)
 	mux.HandleFunc("POST /api/notify/deliveries/{id}/retry", s.notifyRetryDelivery)
 	mux.HandleFunc("POST /api/settings/web-search/test", s.testWebSearch)
+	// 漏洞情报（NVD/KEV/PoC 只读事实层）：状态、配置、手动同步、连通性自检。
+	// 仅编排/专家协作上下文按需读取，单兵会话不注入任何对应工具与提示。
+	mux.HandleFunc("GET /api/vulnintel/status", s.vulnintelStatus)
+	mux.HandleFunc("GET /api/vulnintel/asset-matches", s.vulnintelAssetMatches)
+	mux.HandleFunc("PUT /api/vulnintel/config", s.vulnintelSaveConfig)
+	mux.HandleFunc("POST /api/vulnintel/sync", s.vulnintelSyncNow)
+	mux.HandleFunc("POST /api/vulnintel/sync/cancel", s.vulnintelSyncCancel)
+	mux.HandleFunc("POST /api/vulnintel/probe", s.vulnintelProbe)
 	mux.HandleFunc("GET /api/report", s.getReport)
+	mux.HandleFunc("POST /api/report-docx", s.postReportDocx)
 	mux.HandleFunc("GET /api/tasks/{id}/findings/{finding_id}/delivery-report", s.getFindingDeliveryReport)
 	mux.HandleFunc("GET /api/tasks/{id}/findings/{finding_id}/burp-package", s.downloadFindingBurpPackage)
 	mux.HandleFunc("PUT /api/tasks/{id}/findings/{finding_id}/delivery-report", s.saveFindingDeliveryReport)
@@ -918,6 +966,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/conversations/{id}/messages", s.pgSendConversationMessage)
 	mux.HandleFunc("POST /api/conversations/{id}/stop", s.pgStopConversation)
 	mux.HandleFunc("GET /api/conversations/{id}/messages/{seq}", s.pgConversationMsgDetail)
+	mux.HandleFunc("GET /api/conversations/{id}/plan", s.pgConversationPlan)
+	mux.HandleFunc("POST /api/conversations/{id}/plan/retry", s.pgRetryConversationPlan)
+	mux.HandleFunc("GET /api/conversations/{id}/subagents", s.pgConversationSubAgents)
+	mux.HandleFunc("POST /api/conversations/{id}/subagents/retry", s.pgRetryConversationSubAgents)
+	// 专家协作角色注册表（内置 + 自定义）。
+	mux.HandleFunc("GET /api/orchestration/roles", s.pgOrchestrationRoles)
+	mux.HandleFunc("POST /api/orchestration/roles", s.pgUpsertOrchestrationRole)
+	mux.HandleFunc("DELETE /api/orchestration/roles/{key}", s.pgDeleteOrchestrationRole)
+	mux.HandleFunc("GET /api/conversations/{id}/facts", s.pgConversationFacts)
+	mux.HandleFunc("POST /api/conversations/{id}/facts", s.pgConversationFacts)
+	mux.HandleFunc("PATCH /api/conversations/{id}/facts/{fid}", s.pgConversationFactItem)
+	mux.HandleFunc("DELETE /api/conversations/{id}/facts/{fid}", s.pgConversationFactItem)
 
 	mux.HandleFunc("GET /api/agents", s.pgListAgents)
 	mux.HandleFunc("POST /api/agents", s.pgCreateAgent)
@@ -985,6 +1045,20 @@ func (s *Server) Handler() http.Handler {
 	// Skill 可见性（按名称，更具体，优先于上面的通配路由）
 	mux.HandleFunc("GET /api/visibility/skill/{name}", s.pgSkillVisibility)
 	mux.HandleFunc("POST /api/visibility/skill/toggle", s.pgToggleSkillVisibility)
+	// 安全知识库 RAG（文档 → 分块 → 可选向量 → 混合检索）
+	mux.HandleFunc("GET /api/knowledge", s.pgKnowledgeOverview)
+	mux.HandleFunc("GET /api/knowledge/settings", s.pgGetKnowledgeSettings)
+	mux.HandleFunc("PUT /api/knowledge/settings", s.pgSaveKnowledgeSettings)
+	mux.HandleFunc("POST /api/knowledge/settings/test", s.pgTestKnowledgeEmbedding)
+	mux.HandleFunc("POST /api/knowledge/search", s.pgSearchKnowledge)
+	mux.HandleFunc("GET /api/knowledge/logs", s.pgKnowledgeSearchLogs)
+	mux.HandleFunc("POST /api/knowledge/reindex", s.pgReindexAllKnowledge)
+	mux.HandleFunc("POST /api/knowledge/documents", s.pgCreateKnowledgeDocument)
+	mux.HandleFunc("GET /api/knowledge/documents/{id}", s.pgGetKnowledgeDocument)
+	mux.HandleFunc("PUT /api/knowledge/documents/{id}", s.pgUpdateKnowledgeDocument)
+	mux.HandleFunc("DELETE /api/knowledge/documents/{id}", s.pgDeleteKnowledgeDocument)
+	mux.HandleFunc("POST /api/knowledge/documents/{id}/toggle", s.pgToggleKnowledgeDocument)
+	mux.HandleFunc("POST /api/knowledge/documents/{id}/reindex", s.pgReindexKnowledgeDocument)
 	// LLM 多 profile
 	mux.HandleFunc("GET /api/llm/profiles", s.pgListProfiles)
 	mux.HandleFunc("POST /api/llm/profiles", s.pgSaveProfile)
@@ -1000,6 +1074,7 @@ func (s *Server) Handler() http.Handler {
 	// 拦截规则管理
 	mux.HandleFunc("GET /api/intercept/rules", s.interceptListRules)
 	mux.HandleFunc("POST /api/intercept/rules", s.interceptCreateRule)
+	mux.HandleFunc("POST /api/intercept/rules/test", s.interceptTestRule)
 	mux.HandleFunc("PUT /api/intercept/rules/{id}", s.interceptUpdateRule)
 	mux.HandleFunc("DELETE /api/intercept/rules/{id}", s.interceptDeleteRule)
 	mux.HandleFunc("POST /api/intercept/rules/{id}/toggle", s.interceptToggleRule)
@@ -1075,6 +1150,26 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 
 	st, _ := t.Store.Stats()
 	out["exploration"] = st
+	// 作战大屏真实执行方/事件统计：按 worker 聚合全任务活动 + 最近样本活动。
+	if wstats, total, werr := t.Store.ActivityWorkerStats(6); werr == nil {
+		out["activity_total"] = total
+		workers := make([]map[string]any, 0, len(wstats))
+		for _, w := range wstats {
+			workers = append(workers, map[string]any{
+				"worker":  w.Worker,
+				"count":   w.Count,
+				"tools":   w.Tools,
+				"errors":  w.Errors,
+				"last_at": rfc3339(w.LastAt),
+				"tokens": map[string]int{
+					"input_tokens": w.InputTokens, "output_tokens": w.OutputTokens,
+					"cache_read_tokens": w.CacheReadTokens, "cache_write_tokens": w.CacheWriteTokens,
+				},
+				"samples": activityDTOs(w.Samples),
+			})
+		}
+		out["activity_workers"] = workers
+	}
 
 	// per-task running state + heartbeat (distinct from "LLM configured").
 	intents, _ := t.Store.ListByKind(db.KindIntent, 100000)
@@ -2903,7 +2998,16 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		cursor int64
 		err    error
 	)
-	if intentPtr != nil {
+	if r.URL.Query().Get("tail") == "1" && intentPtr == nil {
+		// tail=1：取最新 limit 条（按时间升序返回），供大屏等需要最新活动流的场景使用。
+		if limit > 500 {
+			limit = 500
+		}
+		items, _, err = t.Store.ActivityPage(db.ActivitySessionFilter{}, 0, limit)
+		if len(items) > 0 {
+			cursor = items[len(items)-1].ID
+		}
+	} else if intentPtr != nil {
 		items, cursor, err = t.Store.ActivityListWithSources(*intentPtr, since, limit)
 	} else {
 		items, cursor, err = t.Store.ActivityList(nil, since, limit)
@@ -3535,8 +3639,18 @@ func (s *Server) settingsPayload() map[string]any {
 		concLimit = defaultConcurrencyLimit // 关闭时也回显一个合理默认值给 UI
 	}
 	return map[string]any{
-		"traffic_capture":          s.m.TrafficEnabled(),
-		"agent_traffic_binding":    s.m.pg.GetBool(settingAgentTrafficBinding, false),
+		"traffic_capture":       s.m.TrafficEnabled(),
+		"agent_traffic_binding": s.m.pg.GetBool(settingAgentTrafficBinding, false),
+		// M7 工具治理：非核心工具按需检索注入（默认关）。
+		"tool_defer_builtin": s.m.pg.GetBool(settingToolDeferBuiltin, false),
+		// M8-C 历史同类漏洞自动注入（默认关，对齐原版上下文；按需开启做 A/B）。
+		"finding_recall_inject": s.m.pg.GetBool(settingFindingRecall, false),
+		// 知识库 RAG 自动注入（默认关，对齐原版上下文；按需开启做 A/B）。
+		"knowledge_recall_inject": s.m.pg.GetBool(settingKBRecall, false),
+		// M9-A 技能渐进式加载：技能正文单次注入上限（字符，0=不截断，默认 8000）。
+		"skill_inline_max": skillInlineMaxSetting(s.m.pg),
+		// M7-E 审批作用域：off(默认，ask 降级放行) / chat(仅交互会话) / all(含后台任务)。
+		"intercept_ask_scope":      s.m.interceptor.AskScope(),
 		"llm_record":               s.m.LLMRecordEnabled(),
 		"web_search_enabled":       on,
 		"web_search_backend":       backend,
@@ -3558,6 +3672,11 @@ func (s *Server) settingsPayload() map[string]any {
 		// 实验功能:noa 模型驱动上下文压缩(默认关)。开启后平台接入的四类 agent 由 noa
 		// 接管上下文压缩,取代内置 compaction;每 run 读一次,对之后启动的 run 生效。
 		"noa_compaction": s.m.NoaCompactionEnabled(),
+		// 计划执行 2.0：Planner→Executor→Replanner 循环。关闭后回退旧线性执行。
+		"plan_execute_replan_enabled":       s.planReplanEnabled(),
+		"plan_execute_loop_max_iterations":  s.planLoopMaxIterations(),
+		"plan_execute_step_retry":           s.planStepRetryCount(),
+		"plan_execute_step_timeout_minutes": s.planStepTimeoutMinutes(),
 		// 漏洞 IM 推送的全局项。渠道本身是独立资源，走 /api/notify/* 管理；
 		// 这里只放「作用于全部渠道」的三项。
 		"notify_enabled":             s.m.pg.GetBool(settingNotifyEnabled, true),
@@ -3586,6 +3705,20 @@ func notifyDigestIntervalMin(pg *db.DB) int {
 	return n
 }
 
+// skillInlineMaxSetting 读技能正文预算（字符，0=不截断）；未配置/非法时回显内置
+// 默认值，UI 才能把当前生效值填进下拉。
+func skillInlineMaxSetting(pg *db.DB) int {
+	v, ok, err := pg.GetSetting(settingSkillInlineMax)
+	if err != nil || !ok {
+		return agent.DefaultSkillInlineChars()
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < 0 {
+		return agent.DefaultSkillInlineChars()
+	}
+	return n
+}
+
 // pgDetectPython re-runs interpreter detection, stores + returns it.
 func (s *Server) pgDetectPython(w http.ResponseWriter, r *http.Request) {
 	p := detectPython()
@@ -3607,7 +3740,17 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		TrafficCapture      *bool `json:"traffic_capture"`
 		AgentTrafficBinding *bool `json:"agent_traffic_binding"`
-		LLMRecord           *bool `json:"llm_record"` // LLM 录制开关（默认关）；即时生效，无需重建 agent
+		// M7 工具治理：开启后非核心工具的 schema 不再每轮发送，按需检索后调用。
+		ToolDeferBuiltin *bool `json:"tool_defer_builtin"`
+		// M8-C 检索注入：开启后 planner/worker 每轮自动检索平台历史同类漏洞并注入上下文。
+		FindingRecallInject *bool `json:"finding_recall_inject"`
+		// 知识库 RAG 注入：开启后对话/planner/worker 自动检索平台知识库并注入参考片段。
+		KnowledgeRecallInject *bool `json:"knowledge_recall_inject"`
+		// M9-A 技能正文预算（字符，0=不截断）。每轮装配 Skill 工具时读取，改完下一轮生效。
+		SkillInlineMax *int `json:"skill_inline_max"`
+		// M7-E 审批作用域：off / chat / all。每次工具调用实时读取，改完即时生效。
+		InterceptAskScope *string `json:"intercept_ask_scope"`
+		LLMRecord         *bool   `json:"llm_record"` // LLM 录制开关（默认关）；即时生效，无需重建 agent
 		// Web search. WebSearchEnabled/Backend toggle the tool + backend; BraveKey/TavilyKey
 		// are optional — omit (null) to leave a stored key untouched, send "" to clear.
 		WebSearchEnabled *bool   `json:"web_search_enabled"`
@@ -3630,6 +3773,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		ConstraintsInjectWorker  *bool `json:"constraints_inject_worker"`
 		// 实验功能:noa 上下文压缩开关(默认关);每 run 读,对之后启动的 run 生效,无需重建 agent。
 		NoaCompaction *bool `json:"noa_compaction"`
+		// 计划执行 2.0：重规划开关与单轮上限（默认 10，范围 1..30），对之后启动的计划执行生效。
+		PlanReplanEnabled     *bool `json:"plan_execute_replan_enabled"`
+		PlanLoopMaxIterations *int  `json:"plan_execute_loop_max_iterations"`
+		// 步骤失败自动重试次数（默认 1，范围 0..3）；重试仍失败标记 blocked 交复盘器决策。
+		PlanStepRetry *int `json:"plan_execute_step_retry"`
+		// 单步时间预算（分钟，默认 8，范围 1..30）；超时标记 blocked 交复盘器决策。
+		PlanStepTimeout *int `json:"plan_execute_step_timeout_minutes"`
 		// 漏洞 IM 推送的全局项。三者都由投递引擎每轮读一次，改完即时生效，
 		// 不需要重建 agent 或重启。
 		NotifyEnabled    *bool   `json:"notify_enabled"`
@@ -3655,6 +3805,45 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if req.NoaCompaction != nil {
 		// 每 run 读的解析器,切换即时对之后启动的 run 生效,无需 applyLLM 重建。
 		if err := s.m.SetNoaCompaction(*req.NoaCompaction); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.PlanReplanEnabled != nil {
+		if err := s.m.pg.SetBool(settingPlanReplanEnabled, *req.PlanReplanEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.PlanLoopMaxIterations != nil {
+		n := *req.PlanLoopMaxIterations
+		if n < 1 || n > planLoopHardMaxIterations {
+			writeErr(w, 400, fmt.Sprintf("计划重规划轮次需在 1 到 %d 之间", planLoopHardMaxIterations))
+			return
+		}
+		if err := s.m.pg.SetSetting(settingPlanLoopMaxIterations, strconv.Itoa(n)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.PlanStepRetry != nil {
+		n := *req.PlanStepRetry
+		if n < 0 || n > planStepRetryHardMax {
+			writeErr(w, 400, fmt.Sprintf("步骤失败重试次数需在 0 到 %d 之间", planStepRetryHardMax))
+			return
+		}
+		if err := s.m.pg.SetSetting(settingPlanStepRetry, strconv.Itoa(n)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.PlanStepTimeout != nil {
+		n := *req.PlanStepTimeout
+		if n < 1 || n > planStepTimeoutHardMaxMinutes {
+			writeErr(w, 400, fmt.Sprintf("单步时间预算需在 1 到 %d 分钟之间", planStepTimeoutHardMaxMinutes))
+			return
+		}
+		if err := s.m.pg.SetSetting(settingPlanStepTimeout, strconv.Itoa(n)); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
@@ -3751,6 +3940,47 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.AgentTrafficBinding != nil {
 		if err := s.m.pg.SetBool(settingAgentTrafficBinding, *req.AgentTrafficBinding); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.InterceptAskScope != nil {
+		// 每次工具调用实时读 setting，改完即时生效，不需要重建 agent。
+		if err := s.m.interceptor.SetAskScope(*req.InterceptAskScope); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.ToolDeferBuiltin != nil {
+		// Read at tool-assembly time, so the next run picks it up — no rebuild needed.
+		if err := s.m.pg.SetBool(settingToolDeferBuiltin, *req.ToolDeferBuiltin); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.FindingRecallInject != nil {
+		// 每轮实时读取，改完下一轮规划/执行即生效。
+		if err := s.m.pg.SetBool(settingFindingRecall, *req.FindingRecallInject); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.KnowledgeRecallInject != nil {
+		// 每轮实时读取，改完下一轮对话/规划/执行即生效。
+		if err := s.m.pg.SetBool(settingKBRecall, *req.KnowledgeRecallInject); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.SkillInlineMax != nil {
+		// 0 = 不截断；正数下限 1000，再小等于把正文整段砍掉，没有使用价值。
+		n := *req.SkillInlineMax
+		if n < 0 || (n > 0 && n < 1000) || n > 200000 {
+			writeErr(w, 400, "技能正文预算需为 0（不截断）或 1000–200000 之间的字符数")
+			return
+		}
+		// 每轮装配时读取，改完下一轮生效，无需重建 agent。
+		if err := s.m.pg.SetSetting(settingSkillInlineMax, strconv.Itoa(n)); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
@@ -3973,6 +4203,12 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		mainSeg, _ = t.Store.CurrentMainSeg()
 	}
 	segPtr := &mainSeg
+	// 任务若绑定了智能对话会话（tasks.conversation_id），总指挥官的对话流同步回显到
+	// 该会话的对话流（展示层双向同步，不改变两边 agent 的独立上下文/transcript）。
+	convID, convWorker := s.taskConversationBinding(t.ID)
+	mirror := func(rec db.Activity) {
+		s.mirrorTaskActivityToConversation(convID, convWorker, rec)
+	}
 
 	// Persist + broadcast the human turn so the 主 Agent 编排会话 survives page
 	// reloads and updates live: the conversation lives in the activity stream as
@@ -3982,6 +4218,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	humanTurn := userActivityWithAttachments("mainagent", req.Message, req.Attachments)
 	humanTurn.MainSeg = segPtr
 	s.engine.emitActivity(t, humanTurn)
+	mirror(humanTurn)
 	var ma *agent.MainAgent
 	if s.taskRuntimeAvailable(t, "mainagent") {
 		ma = s.agentsForTask(t).main
@@ -4002,6 +4239,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			emit := func(rec db.Activity) {
 				rec.MainSeg = segPtr
 				s.engine.emitActivity(t, rec)
+				mirror(rec)
 			}
 			maTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
 			var hooks harness.HookRunner
@@ -4048,7 +4286,9 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 				s.pauseTaskForLLM(t, errorKind)
 			}
 			if err != nil && ctx.Err() == nil {
-				s.engine.emitActivity(t, db.Activity{Worker: "mainagent", Kind: "text", IsError: true, Summary: "（主 Agent 出错：" + err.Error() + "）", MainSeg: segPtr})
+				errAct := db.Activity{Worker: "mainagent", Kind: "text", IsError: true, Summary: "（主 Agent 出错：" + err.Error() + "）", MainSeg: segPtr}
+				s.engine.emitActivity(t, errAct)
+				mirror(errAct)
 			}
 		}) {
 			s.finishTaskChat(t.ID, cancel)
@@ -4057,7 +4297,9 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply := s.fallbackChat(t, req.Message)
-	s.engine.emitActivity(t, db.Activity{Worker: "mainagent", Kind: "text", Summary: reply, MainSeg: segPtr})
+	replyAct := db.Activity{Worker: "mainagent", Kind: "text", Summary: reply, MainSeg: segPtr}
+	s.engine.emitActivity(t, replyAct)
+	mirror(replyAct)
 	s.finishTaskChat(t.ID, cancel)
 	writeJSON(w, 200, map[string]any{"reply": reply, "mode": "rule"})
 }
@@ -4136,12 +4378,9 @@ func (s *Server) fallbackChat(t *Task, msg string) string {
 	}
 }
 
-func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
-	if t == nil {
-		writeErr(w, 404, "no active task")
-		return
-	}
+// buildReportInput assembles the report payload shared by the Markdown preview
+// and the Word export, so the two renderings always describe the same snapshot.
+func (s *Server) buildReportInput(t *Task) report.Input {
 	findings, _ := t.Store.ListByKind(db.KindFinding, 1000) // 纯漏洞（事实是独立的 KindFact，不进报告）
 	counts := map[string]int{}
 	for _, ty := range []string{"root_domain", "ip", "subdomain", "app", "service", "endpoint"} {
@@ -4150,13 +4389,51 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 			counts[ty] = len(ns)
 		}
 	}
-	md := report.Markdown(report.Input{
+	return report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
 		AssetCounts: counts, Findings: findings,
-	})
+	}
+}
+
+func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
+	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	if t == nil {
+		writeErr(w, 404, "no active task")
+		return
+	}
+	md := report.Markdown(s.buildReportInput(t))
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)
 	_, _ = w.Write([]byte(md))
+}
+
+// postReportDocx exports the report the page is currently showing as a real
+// .docx. The client posts the exact Markdown it renders, so the Word file and
+// the screen can never describe different snapshots; rendering itself stays in
+// Go (see report.MarkdownDOCX) and needs no external Word toolchain.
+func (s *Server) postReportDocx(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Title    string `json:"title"`
+		Markdown string `json:"markdown"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req); err != nil {
+		writeErr(w, 400, "无法解析报告内容")
+		return
+	}
+	raw, err := report.MarkdownDOCX(req.Title, req.Markdown)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	name := "渗透测试报告.docx"
+	if t := strings.TrimSpace(req.Title); t != "" {
+		name = sanitizeFilename(strings.ReplaceAll(t, "/", "_")) + ".docx"
+	}
+	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+	w.Header().Set("Content-Disposition", "attachment; filename=\"report.docx\"; filename*=UTF-8''"+url.PathEscape(name))
+	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+	w.WriteHeader(200)
+	_, _ = w.Write(raw)
 }
 
 func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
@@ -4214,7 +4491,12 @@ func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
+		// 作战大屏的主题页以同源 iframe 嵌入 /battle，其余路径继续拒绝被嵌框。
+		if strings.HasPrefix(r.URL.Path, "/display/") {
+			h.Set("X-Frame-Options", "SAMEORIGIN")
+		} else {
+			h.Set("X-Frame-Options", "DENY")
+		}
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
 		next.ServeHTTP(w, r)

@@ -22,6 +22,14 @@ type Snapshot struct {
 	ToStatus   string `json:"to_status,omitempty"`
 	// 仅 kind=task_llm_error 时非空；取值由服务端枚举，不透传 Provider 原始错误。
 	LLMErrorKind string `json:"llm_error_kind,omitempty"`
+	// 仅 kind=workflow_hitl_pending 时非空：来源工作流、运行、HITL 节点与审批中心记录号。
+	WorkflowID        int64  `json:"workflow_id,omitempty"`
+	WorkflowName      string `json:"workflow_name,omitempty"`
+	WorkflowRunID     string `json:"workflow_run_id,omitempty"`
+	WorkflowNodeID    string `json:"workflow_node_id,omitempty"`
+	WorkflowNodeLabel string `json:"workflow_node_label,omitempty"`
+	WorkflowPrompt    string `json:"workflow_prompt,omitempty"`
+	WorkflowPendingID int64  `json:"workflow_pending_id,omitempty"`
 }
 
 // Item 是一条待推送的漏洞，供渠道渲染。

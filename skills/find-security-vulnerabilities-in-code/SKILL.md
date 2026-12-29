@@ -1,6 +1,8 @@
 ---
 name: find-security-vulnerabilities-in-code
 description: 在用户授权的代码仓库或目录中进行白盒安全审查，追踪外部入口、可控输入、鉴权和校验到危险操作的调用链，并按 Disposition 证据标准区分已确认漏洞与静态线索。用户要求审查源码、仓库或代码变更时使用。
+tags:
+  cwe: [CWE-20, CWE-22, CWE-78, CWE-79, CWE-89, CWE-94, CWE-125, CWE-190, CWE-362, CWE-416, CWE-476, CWE-502, CWE-611, CWE-639, CWE-787, CWE-798, CWE-862, CWE-918]
 license: Apache-2.0
 metadata:
   author: usestrix

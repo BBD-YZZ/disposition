@@ -5,362 +5,259 @@
 
 # Disposition
 
-AI 自主渗透测试系统（Go 后端 + Next.js 前端）
+AI 自主渗透测试系统（Go 后端 + Next.js 前端 + PostgreSQL）
 
-
-**Disposition 是自主维护的 AI 自主渗透测试系统，源码、Docker Compose、容器镜像与 Release 均由本仓库独立维护；测试当前源码请按下方步骤本地构建。**
+**Disposition 是自主维护的 AI 自主渗透测试系统，源码、Docker Compose、容器镜像与 Release 均由本仓库独立维护。测试当前源码请按下方步骤本地构建或部署。**
 
 </div>
 
 ---
 
-## 截图预览
+## 项目定位
 
-| 仪表盘（总览 / Token 消耗 / 活动流） | 任务列表 |
+Disposition 面向**已获授权的渗透测试与红队演练**：用 LLM Agent 驱动目标侦察、漏洞发现、证据留存、漏洞复测与交付报告，同时保留可审计的工具调用、审批拦截与资产边界。系统由 Go 单体后端（内嵌 Next.js 静态前端）与 PostgreSQL 组成，agent 能力基于 [`norma`](https://github.com/Autumn-27/norma) SDK。
+
+当前版本：`0.3.20`（以根目录 `VERSION` 为准）。
+
+> 重要：请只对自有资产或已获得书面授权的目标开展测试；所有扫描、利用与数据留存行为及合规责任由使用者承担。完整条款见文末「许可与免责声明」。
+
+## 核心能力
+
+- **智能对话三种执行方式**
+  - **单兵执行（single）**：成熟的任务引擎，`planner + N 个 worker` 事件驱动探索；目标达成后若仍有未完成意图，自动进入收尾排空，不会在任务完成瞬间中断正在执行的 worker。
+  - **计划执行（plan_execute）**：Planner → Executor → Replanner 循环，结构化步骤、自动复盘重规划、步骤失败重试与 `blocked` 收尾、可中断重跑。
+  - **专家协作（supervisor）**：主管路由，内置侦察/验证/汇总角色与自定义角色（最小工具集），支持并行派发与证据引用校验。
+- **任务指挥舱**：任务会话（总指挥官）、任务总览、探索链路、攻击链路（节点证据核对）、任务播报、漏洞发现、漏洞复测、测试资产、覆盖图谱、拦截审批、任务报告。
+- **智能对话 ↔ 任务双向同步**：单兵对话下发任务直接接管会话占位任务，任务中心只保留一条；对话流与总指挥官的对话流双向展示同步（两边 Agent 上下文独立）。
+- **作战大屏**：NEBULA 星核蜘蛛 / ION 离子回路双主题，实时读取选中任务的活动、执行方（planner / 主对话 / workers）聚合、漏洞、攻击链、Token 与待审批数据。
+- **覆盖图谱**：真实资产覆盖神经图谱（公司 / 域名 / 主机 / 服务 / 端点）；大数据量分页与搜索、布局与画布性能优化、空分组原因提示。
+- **漏洞闭环**：漏洞台账、证据核验、关联 HTTP 流量证据、交付报告（固定模板 + Burp 复现包 + Word 导出）、独立复测 Agent（`retester`）。
+- **资产与情报**：全局资产图与任务范围、资产拦截、网络空间搜索引擎（多供应商被动发现与人工复核）、漏洞情报（NVD / CISA KEV / GHSA / 近期高危 / GitHub PoC、资产联动命中）。
+- **编排与治理**：项目事实黑板、命令拦截（allow / deny / ask）、审批记录、任务运行窗口、任务归档/模板、流程编排、自定义工具、MCP 联邦、技能中心、LLM 故障转移与观测成本。
+- **通知**：DingTalk、飞书、企业微信、WeLink、Webhook、Telegram、邮箱；支持过滤规则、实时/汇总与投递记录。
+
+## 界面预览
+
+> 截图使用当前版本界面重新采集（已脱敏演示目标信息），实际界面以当前版本为准。
+
+| 全局总览（任务 / Token 消耗 / 风险分布） | 任务中心 |
 | :---: | :---: |
-| ![仪表盘](screenshots/dashboard.png) | ![任务](screenshots/tasks.png) |
+| ![全局总览](screenshots/dashboard.png) | ![任务中心](screenshots/tasks.png) |
 
-| 任务 · 执行过程（会话 / 工具调用） | 探索链路 |
+| 智能对话（执行方式 / 任务下发） | 作战大屏 · ION 离子回路 |
 | :---: | :---: |
-| ![执行过程](screenshots/sessions.png) | ![探索链路](screenshots/graph.png) |
+| ![智能对话](screenshots/chat.png) | ![离子回路](screenshots/battle-ion.png) |
 
-| 发现 | 资产 |
+| 作战大屏 · NEBULA 星核蜘蛛 | 任务指挥舱 · 任务会话 |
 | :---: | :---: |
-| ![发现](screenshots/findings.png) | ![资产](screenshots/assets.png) |
+| ![星核蜘蛛](screenshots/battle-nebula.png) | ![任务会话](screenshots/sessions.png) |
 
-| 资产覆盖图（力导向布局 · 已测高亮 · 节点折叠展开） |
+| 探索链路 | 覆盖图谱 |
+| :---: | :---: |
+| ![探索链路](screenshots/graph.png) | ![覆盖图谱](screenshots/assets_test.png) |
+
+| 漏洞发现 | 资产中心 |
+| :---: | :---: |
+| ![漏洞发现](screenshots/findings.png) | ![资产中心](screenshots/assets.png) |
+
+| 流量分析 | 拦截审批 |
+| :---: | :---: |
+| ![流量分析](screenshots/traffic.png) | ![拦截审批](screenshots/intercept.png) |
+
+| 智能体库 | 模型配置 |
+| :---: | :---: |
+| ![智能体库](screenshots/agents.png) | ![模型配置](screenshots/llm.png) |
+
+| 运行日志 |
 | :---: |
-| ![资产覆盖图](screenshots/assets_test.png) |
+| ![运行日志](screenshots/logs.png) |
 
-| 流量录制 | 人在环路对话 |
-| :---: | :---: |
-| ![流量](screenshots/traffic.png) | ![对话](screenshots/chat.png) |
+## 快速开始
 
-| Agent 管理 | LLM 配置 |
-| :---: | :---: |
-| ![Agent](screenshots/agents.png) | ![LLM](screenshots/llm.png) |
+完整部署、配置项、反向代理、备份升级与排查见 [部署指南](docs/部署指南.md)；页面与功能操作见 [使用指南](docs/使用指南.md)。
 
-| 拦截审批 | 后端日志 |
-| :---: | :---: |
-| ![拦截](screenshots/intercept.png) | ![日志](screenshots/logs.png) |
+### 方式一：Docker Compose 部署（推荐）
 
-
----
-
-## 审批记录详情
-
-全局「审批记录」、任务内「拦截审批」及对话中的审批卡片均支持展开查看详情。展示结构参考
-[AegisHook 的审批详情组件](https://github.com/RuoJi6/AegisHook/blob/main/web/src/components/CallDetail.vue)，沿用 Disposition 的组件和主题：
-
-
-## 首次部署：Release 二进制（无需容器）
-
-正式版 [GitHub Release](https://github.com/BBD-YZZ/disposition/releases/latest) 提供 Linux `amd64` / `arm64`、macOS `amd64` / `arm64` 和 Windows `amd64` 压缩包。包内包含 Disposition 可执行文件、内嵌前端、启动脚本和 `skills/`，无需安装 Go、Node.js 或 Docker。下载对应系统和架构的压缩包后解压即可，文件名格式为 `disposition-<版本>-<系统>-<架构>.zip`；发布页同时提供 `SHA256SUMS` 供校验。
-
-二进制部署需要单独准备可访问的 PostgreSQL 数据库。Release 压缩包不包含 Docker 镜像内的 PostgreSQL、OWASP ZAP、ffuf 和 sqlmap；需要这些随镜像提供的服务或工具时，请使用下方的 Docker Compose 部署方式。
-
-### 1. 配置数据库
-
-复制包内示例配置，并编辑 `database` 指向已有的 PostgreSQL。也可以通过环境变量 `DISPOSITION_PG_DSN` 提供连接串；环境变量优先于配置文件。示例配置中的 `skill_dir` 是镜像路径，独立部署时请删除该字段以使用包内 `skills/`，或改成解压目录下的 `./skills`。妥善保管含数据库凭据的 `config.json`，不要提交到仓库。
-
-```bash
-# Linux / macOS
-cp config.example.json config.json
-```
-
-Windows PowerShell：
-
-```powershell
-Copy-Item config.example.json config.json
-```
-
-### 2. 启动并设置管理员密码
-
-使用随包提供的启动脚本，以便程序在应用更新后自动重新启动：
-
-```bash
-# Linux / macOS
-./start.sh -addr :8787 -proxy 127.0.0.1:8788
-```
-
-```powershell
-# Windows
-.\start.bat -addr :8787 -proxy 127.0.0.1:8788
-```
-
-打开 **http://localhost:8787/setup** 设置管理员密码。程序默认把本地数据保存在可执行文件旁的 `data/` 目录；需要改位置时可通过 `-data` 指定。LLM 配置可登录后在系统设置中完成。
-
-`-proxy` 指定流量录制代理监听地址，默认使用 `127.0.0.1:8788`；不需要该代理时可传入空字符串关闭。
-
-## 首次部署：Docker
-
-默认 Compose 部署只启动 Disposition 和 PostgreSQL。OWASP ZAP 作为 Disposition 容器内的进程运行，并通过内置 MCP 提供 Web 测试工具。
-
-项目版本记录在根目录的 `VERSION`，当前源码版本为 `0.3.20`。`disposition-dev` 本地构建显示 `disposition-dev:0.3.20`。`0.3.19` 是当前可用的正式版镜像，发布后可在 `.env` 中把 `DISPOSITION_TAG` 设为固定版本，避免跟随 `latest` 更新。
-
-需要 Docker Engine 和 Docker Compose。
-
-### 1. 生成本机配置并启动
+需要 Docker Engine 与 Docker Compose v2。默认 Compose 启动 Disposition 与 PostgreSQL；OWASP ZAP 作为容器内进程运行，并通过内置 MCP 提供 Web 测试工具。
 
 ```bash
 ./install.sh
+# 选择「全部 Docker 安装」，脚本会生成 .env（随机数据库密码）并拉取镜像启动
 ```
 
-选择 Docker 安装。脚本会在本机 `.env` 中为 PostgreSQL 生成随机凭据，并设为仅当前用户可读写，然后拉取镜像并启动。`.env` 不要提交到仓库。LLM API Key 可以先留空，登录后再在系统设置中配置。
+首次启动后打开 `http://localhost:8787`，进入 `/setup` 设置管理员密码。通过 Docker 端口映射、反向代理或非回环地址访问时，`/setup` 需填写初始化令牌：在项目目录执行 `cat data/setup.token` 获取。LLM API Key 可留空，登录后在「模型配置」配置。
 
-首次启动完成后打开 **http://localhost:8787**，进入 `/setup` 设置管理员密码。
-
-初始化接口带防抢注保护：请求来自非回环地址（包括经 Docker 端口映射、反向代理或 `-addr` 对外监听）时，`/setup` 页必须填写**初始化令牌**——在宿主机项目目录执行 `cat data/setup.token`（容器内路径为 `/app/data/setup.token`）取得内容后填入；本机回环直连可留空。令牌在密码设置成功后自动删除。
-
-登录页会在当前浏览器记住已确认的《使用须知》版本。须知更新后，登录时需重新确认。
-
-新建数据库首次启动时，流量捕获、Agent 自动绑定已核实流量、网络搜索和 planner/worker 操作约束注入默认开启；内置命令拦截规则也默认生效。默认搜索使用 DDGS，无需 API Key。已有数据库的设置不会因升级被覆盖，可在系统配置中调整。
-
-在「系统配置 → MCP」中可以查看 ZAP 工具。新部署会自动创建并授权内置 ZAP MCP；若不需要 Web 扫描，可在 `.env` 中设置 `DISPOSITION_ZAP_ENABLED=false`。
-
-### 2. 从当前源码构建并启动
-
-从源码构建时，需要 macOS 或 Linux、Go 1.26.11+、Node.js/npm、rsync 和 Docker Compose。运行 `./install.sh --prepare-only` 生成本机 `.env` 和随机密码，不会启动容器。LLM API Key 可以留空。
-
-从 `VERSION` 读取同一版本号，用于编译二进制和标记本地镜像：
+常用运维命令：
 
 ```bash
+docker compose ps
+docker compose logs -f disposition
+docker compose up -d                  # 如使用本地镜像，请带上 -f docker-compose.yml -f docker-compose.local.yml
+docker compose down                    # 保留 pgdata 卷、./data 与 ./skills；不要加 -v
+```
+
+从源码构建本地镜像：
+
+```bash
+./install.sh --prepare-only
 version="$(tr -d '[:space:]' < VERSION)"
 arch="$(go env GOARCH)"
 NEXT_PUBLIC_DISPOSITION_IMAGE_NAME=disposition-dev DISPOSITION_BUILD_VERSION="$version" DISPOSITION_OUTPUT="dist/${arch}/disposition" ./build.sh --target "linux/${arch}" --no-compress
-```
-
-该命令会安装前端依赖、静态构建 Next.js 前端并编译 Go 后端。`build:static` 使用 Webpack；生成的前端资源会嵌入 Linux 二进制。然后构建版本化本地镜像并启动 Compose：
-
-```bash
 DISPOSITION_VERSION="$version" docker compose -f docker-compose.yml -f docker-compose.local.yml build disposition
 DISPOSITION_VERSION="$version" docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
 ```
 
-`disposition-dev` 构建得到的本地镜像名为 `disposition-dev:<VERSION>`，并带有 `org.opencontainers.image.version` 标签。页面右上角显示 `disposition-dev:<VERSION>`；服务健康接口仍返回纯语义版本，供更新检查使用。正式发布镜像仍使用 `disposition:<VERSION>`。
+需要 macOS 或 Linux、Go 1.26.11+、Node.js/npm、rsync 和 Docker Compose。正式发布镜像使用 `disposition:<VERSION>`；本地构建镜像名为 `disposition-dev:<VERSION>`。
 
-PostgreSQL 数据保存在 Docker 卷 `pgdata`；`./data` 和 `./skills` 保存在项目目录。升级时，旧 Compose 项目中当前配置未定义的遗留服务容器不会自动清理；确认不再需要后，可在启动命令中加入 `--remove-orphans` 移除这些容器，数据卷和镜像会保留。
+### 方式二：Release 二进制部署（无需容器）
 
-## 日常使用
-
-首次部署完成后，每次使用前在仓库目录启动已有服务即可，不需要重新编译：
+正式版 [GitHub Release](https://github.com/BBD-YZZ/disposition/releases/latest) 提供 Linux / macOS（amd64、arm64）与 Windows amd64 压缩包，内含可执行文件、内嵌前端、启动脚本和 `skills/`，另提供 `SHA256SUMS`。二进制部署需自备可访问的 PostgreSQL；Release 包不包含 Docker 镜像内的 PostgreSQL、ZAP、ffuf 与 sqlmap。
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
+# 1. 准备 PostgreSQL 并复制示例配置（或使用环境变量 DISPOSITION_PG_DSN）
+cp config.example.json config.json    # 编辑 database 连接信息
+# 2. 启动（Linux / macOS）
+./start.sh -addr :8787 -proxy 127.0.0.1:8788
+# Windows PowerShell：.\start.bat -addr :8787 -proxy 127.0.0.1:8788
 ```
 
-然后打开 **http://localhost:8787**。查看运行状态或实时日志：
+打开 `http://localhost:8787/setup` 设置管理员密码；数据默认保存在可执行文件旁 `data/`，可用 `-data` 指定。`-proxy` 传空字符串可关闭流量录制代理。
+
+### 方式三：源码开发运行
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.local.yml ps
-docker compose -f docker-compose.yml -f docker-compose.local.yml logs -f disposition
+# 后端（需 PostgreSQL，连接串通过 DISPOSITION_PG_DSN 或 config.json 提供）
+go run ./cmd/disposition -addr 127.0.0.1:8787 -proxy 127.0.0.1:8788
+# 前端热更新
+cd web && npm ci && npm run dev
+# 或使用 ./dev.sh：后端 :8787 + 代理 :8788 + 前端 http://localhost:5173
 ```
 
-结束本次使用并保留数据库和本地文件：
+本地容器在运行时先执行 `docker compose stop disposition` 避免端口冲突。构建内嵌单二进制：
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.local.yml down
+cd web && npm ci && npm run build:static && cd ..
+rm -rf server/webui/dist && cp -r web/out server/webui/dist
+CGO_ENABLED=0 go build -tags embedui -trimpath -o disposition ./cmd/disposition
 ```
 
-`down` 会移除当前 Compose 定义的容器，但保留 PostgreSQL 卷以及项目目录下的 `data/`、`skills/`；下次仍用上面的 `up -d` 启动。旧版本留下的 orphan 容器不会随 `down` 自动删除；可在确认无用后使用 `up -d --remove-orphans` 清理容器，镜像和数据卷不会被删除。
+## 执行方式与任务模型
 
-## 本地重建
+| 方式 | 适合场景 | 关键机制 |
+| --- | --- | --- |
+| 单兵执行 `single` | 开放式、持续深入的渗透测试 | 任务引擎：goal / intent / fact / finding 双层图；planner 事件驱动派发意图，worker 并发执行并写回；证据核对、攻击链、收尾排空 |
+| 计划执行 `plan_execute` | 阶段清晰、步骤可验证的任务 | 生成结构化步骤；顺序执行并注入前序摘要；自动复盘重规划（可关）；步骤重试与 blocked 收尾；可中断重跑 |
+| 专家协作 `supervisor` | 需要分工侦察、验证、汇总的任务 | 主管决定亲自执行或派发子角色；内置 recon/verify/summary 与自定义角色工具集；证据引用校验；可选并行派发 |
 
-本地修改源码后，重复编译并重建应用镜像即可。保留现有 `.env` 和 `pgdata` 卷，数据库配置与数据会继续使用：
+三种模式都会自动创建并绑定任务，产出进入任务中心与指挥舱；智能对话的对话流与绑定任务总指挥官双向展示同步。具体操作与配置见 [使用指南](docs/使用指南.md)。
 
-```bash
-version="$(tr -d '[:space:]' < VERSION)"
-arch="$(go env GOARCH)"
-NEXT_PUBLIC_DISPOSITION_IMAGE_NAME=disposition-dev DISPOSITION_BUILD_VERSION="$version" DISPOSITION_OUTPUT="dist/${arch}/disposition" ./build.sh --target "linux/${arch}" --no-compress
-DISPOSITION_VERSION="$version" docker compose -f docker-compose.yml -f docker-compose.local.yml build disposition
-```
+### 任务引擎要点
 
-需要切换到新镜像时，再运行 `DISPOSITION_VERSION="$version" docker compose -f docker-compose.yml -f docker-compose.local.yml up -d`。若只想构建供检查，不要运行这一步；它会重建并启动 Compose 中的 Disposition 服务。
+- **双图架构**：资产图是全局共享真值库（公司→根域/子域→主机→服务→端点），探索图是每任务独立的推进链（goal/intent/fact/finding/hint 与血缘边），二者通过锚点相连，支撑溯源与覆盖度。
+- **证据与收尾**：攻击链节点核对真实活动、工具调用与漏洞证据；证据引用无效时会标注未验证；目标全达成但仍有 open/running 意图时进入收尾排空，不中断在跑 worker。
+- **过程级信息交换**：worker 可跨 work 检索他人执行过程（`search_all_worker_traces` / `list_worker_traces` / `get_worker_trace`），共享观察而不越界。
+- **planner 共享 todolist**：多轮唤醒间保留规划待办，按前置条件逐步派发多步利用链，避免一次展开整条链造成失序。
+- **生命周期**：意图领取、超时、暂停/恢复、LLM 异常暂停、运行窗口、归档与恢复；重启时自动将遗留 running 计划/子代理标记为 interrupted。
+
+## 功能地图
+
+当前侧栏：
+
+- **功能**：智能对话、作战大屏、全局总览、任务中心、流程编排、知识检索、漏洞发现、流量分析、资产中心。
+- **系统**：模型配置、观测成本、智能体库、协议扩展、技能中心、内置工具、通知推送、漏洞情报、命令拦截、资产拦截、审批记录、运行日志、用户管理、系统配置。
+
+说明：旧版本的部分入口（工作空间、资产同步、网络空间搜索引擎、工具执行、LLM 录制）当前不在侧栏直接展示，但路由与后端能力保留，可直达访问；任务创建统一通过智能对话下发（任务中心的新建按钮已隐藏，接口与模板能力保留）。
 
 ## 配置
 
-**数据库**（`config.json`，或用环境变量 `DISPOSITION_PG_DSN` 覆盖）：
+优先使用登录后的「系统配置 / 模型配置 / 协议扩展 / 漏洞情报 / 通知推送」等界面配置；Docker 部署通过 `.env` 注入。完整配置表见 [部署指南](docs/部署指南.md)。
 
-```json
-{
-  "database": {
-    "host": "127.0.0.1", "port": 5432,
-    "user": "disposition", "password": "yourpass",
-    "dbname": "disposition", "sslmode": "disable"
-  }
-}
-```
+常用环境变量：
 
-**LLM**：`export ANTHROPIC_API_KEY=sk-...`（或 `OPENAI_API_KEY`），也可在 UI 的「LLM 配置」页填写。
-可选：`DISPOSITION_LLM_PROVIDER` / `DISPOSITION_LLM_MODEL` / `DISPOSITION_LLM_BASE_URL` / `DISPOSITION_LLM_PROXY`。
+| 变量 | 说明 |
+| --- | --- |
+| `DISPOSITION_PG_DSN` | PostgreSQL 连接串，优先于 `config.json` |
+| `DISPOSITION_CONFIG` / `DISPOSITION_SKILL_DIR` | 配置文件路径 / 技能根目录 |
+| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | 启动兜底模型密钥；UI 可维护多套 LLM Profile |
+| `DISPOSITION_LLM_PROVIDER` / `MODEL` / `BASE_URL` / `PROXY` / `STREAM` | 兜底模型提供方、模型、接口地址、代理与流式开关 |
+| `DISPOSITION_ZAP_ENABLED` | 是否启动内置 ZAP（Compose 默认 `true`） |
+| `DISPOSITION_BUNDLED_MCP_DEFAULTS` | 是否初始化内置 MCP 默认项 |
+| `DISPOSITION_REPORT_EVAL_ENABLED` | 交付报告评估开关，默认关闭 |
+| `DISPOSITION_PLAN_REPLAN` / `PLAN_LOOP_MAX_ITERATIONS` / `PLAN_STEP_RETRY` / `PLAN_STEP_TIMEOUT_MINUTES` | 计划执行重规划、步骤重试与单步时间预算参数 |
+| `DISPOSITION_SKILL_INLINE_MAX` / `SNAPSHOT_MIN_BYTES` / `BTW_MAX_OUTPUT_TOKENS` | 技能正文预算、快照阈值、旁路追问输出上限 |
+| `NVD_API_KEY` / `GITHUB_TOKEN` | 漏洞情报 NVD / GHSA / PoC 同步可选密钥 |
+| `DISPOSITION_MCP_SECRET_*` | 供 MCP 配置以 `${DISPOSITION_MCP_SECRET_xxx}` 引用 |
+| `NEXT_PUBLIC_SSE_BASE` | 仅构建期生效；SSE 走独立子域时显式指定，同源反代无需设置 |
 
-**并发**：每个任务的 work agent 数在「系统设置」里配置（默认 3）。
+系统配置页包含运行环境（流量捕获、工具按需注入、技能正文预算、检索注入、重规划、步骤重试、审批作用域、代理地址等）、操作约束注入与运行参数（Python 解释器、Work Agent 并发数，默认 3）。
 
-任务可以设置每日运行时段，窗口结束后自动暂停，开放后由人工确认开始或继续。[任务运行窗口](docs/2026-11-26-任务运行窗口.md)
+反向代理部署（HTTPS / 只开放 443）时，前端与 API/SSE 共用后端端口，实时活动流默认同源；反向代理必须关闭缓冲并延长读超时。Nginx 示例与说明见 [部署指南](docs/部署指南.md)。
 
-**常用参数**：`./start.sh -addr :8787 -proxy :8788`（`-addr` 前端+API，`-proxy` 流量录制代理）。启动脚本会把参数原样透传给 `disposition`。
-
-### 反向代理部署（HTTPS / 只开放 443）
-
-前端和 API/SSE 都由同一个后端端口（默认 `:8787`）提供，实时活动流默认走**同源**地址，因此**无需配置 `NEXT_PUBLIC_SSE_BASE`**，公网只开放 443、把 8787 留在内网即可。
-
-SSE 是长连接 + 持续推送，反代**必须关闭缓冲**，否则浏览器能连上却收不到事件（表现为活动流一直转圈）。Nginx 示例：
-
-```nginx
-server {
-    listen 443 ssl;
-    server_name your.domain.com;
-    # ssl_certificate / ssl_certificate_key ...
-
-    location / {
-        proxy_pass http://127.0.0.1:8787;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-
-        # SSE 关键项：关缓冲、长超时、HTTP/1.1
-        proxy_buffering off;
-        proxy_cache off;
-        proxy_read_timeout 3600s;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-    }
-}
-```
-
-> 仅当 SSE 需要走与页面不同的来源（如独立子域）时，才在**构建期**设置 `NEXT_PUBLIC_SSE_BASE`（该变量在 `next build` 时固化进静态包，容器运行时再设无效）。
-
----
-
-
-
-## 开发
-
-### MCP 预设试用
-
-默认 Compose 只启动 Disposition 和 PostgreSQL。ZAP 作为 Disposition 容器内的进程运行，首次初始化后会在 MCP 页面显示，并向内置 Agent 提供工具。通用 MCP 管理仍可连接用户自行部署的外部服务。
-
-- **OWASP ZAP**：ZAP `2.17.0` 和 MCP Integration add-on `0.4.0` 随 Disposition 镜像提供，并默认启动。需要节省本机资源时，可在 `.env` 中设 `DISPOSITION_ZAP_ENABLED=false`。
-- **Web/API 命令行工具**：镜像预装 ffuf `2.3.0` 和 sqlmap `1.10.11.9#dev`，Agent 在授权 Web/API 任务中通过 Bash 按需调用，不会作为常驻服务运行。ffuf 默认提供 `/opt/disposition/wordlists/web-common.txt` 小型路径字典。sqlmap 随镜像保留完整源码、上游 `tamper/` 脚本与许可证；Disposition 不默认启用绕过脚本，也不自动选择脚本。许可说明见 [第三方软件声明](THIRD_PARTY_NOTICES.md)。
-- **资源参考**：镜像较记录的工具拓展前基线增加约 `34.8 MiB`。断网临时容器中的单次峰值为 ffuf `27.8 MiB`、SQLMap `56.1 MiB`、Puppeteer Core + Chromium `215.2 MiB`，均包含各自运行时和测试 fixture，不是 Disposition 常驻进程开销，也不能相加。最新一次无任务采样中 Disposition 为 `515.8 MiB`、PostgreSQL 为 `773.2 MiB`；这是单点值，不代表持续空闲基线或峰值。
-- **候选工具评估**：Nuclei 和 Schemathesis 仅在隔离靶场中用于能力对照，未打包进 Disposition 镜像，也不会由 Disposition 自动启动。
-- **范围限制**：启用任务允许白名单时，Disposition 会拦截资产绑定意图中的范围外资产；单用户本地部署不会在网络层限制 Bash/CLI 任意 URL。启动扫描前仍须核实授权目标和排除范围。
-- ZAP 的传统 Spider、被动扫描和主动扫描默认可用。AJAX Spider / Client Spider 的 Firefox 浏览器支持需要额外浏览器与驱动，当前默认镜像未包含；可用内置 Playwright MCP 探索现代 SPA。详见 [ZAP Selenium 文档](https://www.zaproxy.org/docs/desktop/addons/selenium/)。
-
-### 内置 Skill
-
-Disposition 默认包含 Web、API、代码审查和内网测试工作流 Skill，无需单独安装。任务路由会区分 API 盘点与安全测试；Web/API 安全测试会调用 ZAP。内网/AD 流程可通过通用 MCP 配置接入外部目录分析服务；未接入时会继续执行其他可用检查。
-
-启用 Browser MCP 后可用于交互式页面操作；`playwright-cli` 随 Disposition 镜像提供，用于可复现脚本和测试产物，同一操作不要重复启动两种浏览器入口。
-
-LLM 密钥仍需由使用者在系统设置中配置。不要提交 `.env`。
-
-### 手动漏洞复测
-
-任务详情的「复测」页签可分页选择本任务的漏洞、查看历次结论和证据，并手动发起复测。启动后保留当前页签，显示转圈图标和「复测中」；确认修复后同步更新漏洞状态。
-
-在漏洞列表每行操作区点击「复测」，或在漏洞详情的「漏洞复测」区域点击「发起复测」，填写可选的修复版本、测试条件或限制，系统会创建独立的复测 Agent 会话，启动后保留当前页面。列表的平铺、按任务分组和资产视图均支持该入口；复测运行时显示转圈图标和「复测中」，需要查看时点击进入对应会话，结束后恢复「复测」。复测无需重新启动原扫描任务，结论分为「仍可复现」「已修复」「无法确认」，每次的结论、证据和会话链接保存在漏洞详情中。
-
-新版后端首次启动会预置可编辑的「漏洞复测」（`retester`）Agent，可在 Agent 管理中配置提示词、LLM、运行预算和工具。默认使用其绑定的 LLM，未绑定则使用全局激活配置。复测会话成功完成且结论为「已修复」时，系统自动将漏洞处置状态改为「已修复」；执行中、失败、停止或其他结论保留原状态。原始证据和报告始终保留。也可在状态下拉菜单中手动选择「已修复」。同一漏洞正在复测时复用已有会话，停止、失败或服务重启后可重新发起。
-
-本版历史记录通过漏洞详情和会话查看，暂未纳入漏洞报告导出或任务归档包，也未自动关联流量包。演示模式只生成明确标注的模拟记录，不请求真实目标。
-
-### 本地运行与测试
-
-`./dev.sh` 使用 `8787` 和 `8788` 端口；若本地 Docker Compose 的 Disposition 容器正在运行，先停止该服务，避免端口冲突。开发结束后再启动容器：
+## 开发与测试
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.local.yml stop disposition
-./dev.sh    # 后端(:8787) + 流量代理(:8788) + 前端 next dev(:5173) → http://localhost:5173
-# Ctrl-C 退出 ./dev.sh 后
-docker compose -f docker-compose.yml -f docker-compose.local.yml up -d disposition
+# 后端格式、编译与静态检查
+gofmt -w <changed-go-files>
+go build ./...
+go vet ./...
+
+# 前端类型检查与静态构建
+cd web
+npm ci
+npx tsc --noEmit
+npm run build:static
+npm run test:e2e -- e2e/mcp-presets.spec.ts   # Playwright 回归（按需安装 chromium）
 ```
 
-开发前端使用标准 `3000` 或 `5173` 端口时，SSE 默认直连 Go 后端 `:8787`，绕过 Next.js 对流式响应的缓冲。若 Next dev 使用其他端口，启动前设置 `NEXT_PUBLIC_SSE_BASE` 为后端基址。通过容器映射端口访问 Disposition 时，SSE 默认走当前实例的同源地址。
-
-- 后端：`go run ./cmd/disposition`（不带 `-tags embedui` 则不内嵌前端）
-- 前端：`cd web && npm run dev`（`/api` 反代到后端，带热更新）
-- ZAP 定向测试：
-
-  ```bash
-  go test ./cmd/disposition -run 'Test(RedactingWriterRedactsSecretAcrossWrites|WriteZAPConfigIsPrivate|StartZAPRuntimeDisabledByDefault|StartZAPRuntimeRequiresKeyWhenEnabled)$' -count=1
-  ```
-
-- MCP 凭据与管理 API 定向测试：先将 `DISPOSITION_PG_DSN` 指向隔离的临时 PostgreSQL 测试库，再运行：
-
-  ```bash
-  DISPOSITION_PG_DSN='<隔离测试库 DSN>' go test ./server -run 'Test(MgmtAPI|ResolveMCPEnvWithLookup|ResolveMCPEnvWithLookupMissingSecret|ResolveMCPEnvWithLookupRejectsMalformedReference|ResolveMCPEnvKeepsReferenceOutOfStoredConfig|ConnectMCPHTTPResolvesSecretAsHeader)$' -count=1
-  ```
-
-  这些测试会读写 MCP 配置和测试表，不要连接正在使用的 Disposition 数据库。未配置 DSN 时，依赖 PostgreSQL 的测试可能跳过。
-- 临时 PostgreSQL 测试库示例（仅监听本机；停止容器后测试数据随容器移除）：
-
-  ```bash
-  export DISPOSITION_TEST_PG_PASSWORD='<本机临时随机密码>'
-  docker run --rm -d --name disposition-test-postgres \
-    -e POSTGRES_USER=disposition_test \
-    -e POSTGRES_PASSWORD="$DISPOSITION_TEST_PG_PASSWORD" \
-    -e POSTGRES_DB=disposition_test \
-    -p 127.0.0.1:15432:5432 postgres:17-alpine
-  until docker exec disposition-test-postgres pg_isready -U disposition_test -d disposition_test >/dev/null 2>&1; do sleep 1; done
-  export DISPOSITION_PG_DSN="postgres://disposition_test:${DISPOSITION_TEST_PG_PASSWORD}@127.0.0.1:15432/disposition_test?sslmode=disable"
-  ```
-
-- MCP 管理页 Playwright 回归（API 使用 mock，不需要连接真实 ZAP）：
-
-  ```bash
-  cd web
-  npm ci
-  npx playwright install chromium
-  npm run test:e2e -- e2e/mcp-presets.spec.ts
-  ```
-
-- 全 Go 回归：`go test $(go list ./... | grep -v '/data/tasks/')`。本地 `data/tasks` 下忽略的历史 Go 文件不属于仓库测试包；上述命令会排除它们。2026-11-11 的历史回归曾报告 `agent.TestGraphOverviewExpandsAssociatedCompanyScope` 和 `server.TestFindingDeliveryReportIsolationAndEvidenceVersion` 失败，请以当前分支实际执行结果为准；相关复核记录见[评审索引](dev_docs/review/【待处理】README.md)。
-- Mock 预览（无后端）：`cd web && NEXT_PUBLIC_MOCK=1 npm run dev`
-
-运行完成后移除一次性测试数据库：
+Go 测试依赖 PostgreSQL 时，将 `DISPOSITION_PG_DSN` 指向**隔离的临时测试库**，不要连接正在使用的业务库；测试结束删除临时库。示例：
 
 ```bash
-docker stop disposition-test-postgres
-unset DISPOSITION_PG_DSN DISPOSITION_TEST_PG_PASSWORD
+export DISPOSITION_PG_DSN='postgres://disposition:<密码>@127.0.0.1:15432/disposition_test?sslmode=disable'
+go test ./server -run 'TestSingleConversationAutoCreatesAndFinishesTask|TestSpawnTaskAdoptsPlaceholderAndMirrorsCockpitFlow|TestGoalMetDrainPendingActiveIntents' -count=1
 ```
 
----
+全量 Go 回归：`go test $(go list ./... | grep -v '/data/tasks/')`。本地 `data/tasks` 下可能包含历史任务文件，不属于仓库测试包。
+
+更多开发规范与文档约定见 [CLAUDE.md](CLAUDE.md)、[CONTRIBUTING.md](CONTRIBUTING.md) 与 [`dev_docs/`](dev_docs/【持续维护】README.md)。
 
 ## 系统技术架构
-
-Disposition 是一套 **LLM 多 agent 驱动的自主渗透系统**：Go 单体后端（内嵌 Next.js 前端）+ PostgreSQL，agent 能力由 [`norma`](https://github.com/Autumn-27/norma) SDK 提供（`agentcore` / `tool` / `permission` / `harness` / `memory` / `transcript`）。核心是**双图架构**，以及围绕它的两条自主性机制：**worker 间过程级信息交换**与 **planner 多轮共享 todolist 稳定攻击链路**。
-
-### 总体分层
 
 ```mermaid
 flowchart TB
   subgraph FE["前端 Next.js（go:embed 内嵌单二进制）"]
-    UI["仪表盘 · 任务 · 资产 · 覆盖图 · 流量 · 工作空间 · 系统配置"]
+    UI["智能对话 / 作战大屏 / 任务指挥舱 / 漏洞 / 资产 / 覆盖图谱 / 系统配置"]
   end
   subgraph SRV["server（Go net/http）"]
     API["REST /api/*　JWT 鉴权　SSE"]
-    ENG["engine 调度循环"]
-    MGR["Manager　任务/引擎/store 生命周期"]
+    CHAT["对话编排：single / plan_execute / supervisor"]
+    ENG["任务引擎：plannerLoop + N 个 worker"]
+    MGR["Manager：任务 / store / 生命周期"]
+    BATTLE["大屏与覆盖图谱聚合接口"]
   end
   subgraph AG["agent（norma SDK）"]
-    GO["goals　目标分解 + 提取范围"]
-    PL["planner　规划者（唯一意图生成者）"]
-    WK["worker　执行者 ×N"]
-    MA["mainagent　人在环路"]
+    GO["goals 目标分解 + 范围提取"]
+    PL["planner 规划者（意图生成）"]
+    WK["worker 执行者 ×N"]
+    MA["mainagent 人在环路"]
+    ORCH["编排角色 / 计划步骤"]
   end
   subgraph DB["PostgreSQL"]
-    AGRAPH["资产图　assets / companies / task_scope"]
-    EGRAPH["探索图　exploration_nodes / anchors / activity"]
+    AGRAPH["资产图 assets / companies / task_scope"]
+    EGRAPH["探索图 exploration_nodes / anchors / activity"]
+    OPS["会话 / 计划 / 事实黑板 / 漏洞 / 配置 / 流量"]
   end
   subgraph SUB["支撑子系统"]
     PROXY["流量记录代理　MITM + CA 留痕"]
     GUARD["guard / intercept　工具审批门"]
-    ENR["enrich　DNS / HTTP 异步补全"]
-    EXT["MCP · skills · memory · report"]
+    INTEL["漏洞情报　NVD/KEV/GHSA/PoC"]
+    EXT["MCP · skills · knowledge · report · notify"]
   end
 
-  UI -->|HTTP| API
+  UI -->|HTTP/SSE| API
+  API --> CHAT
+  API --> BATTLE
   API --> MGR --> ENG
+  CHAT --> ORCH
   ENG --> PL
   ENG --> WK
   API --> MA
@@ -369,52 +266,39 @@ flowchart TB
   WK --> DB
   MA --> DB
   GO --> DB
+  ORCH --> DB
   WK -->|"Bash / HTTP 全程留痕"| PROXY
   WK --> GUARD
-  WK --> ENR
+  CHAT --> GUARD
   PL -.-> EXT
   WK -.-> EXT
   MA -.-> EXT
+  ORCH -.-> INTEL
 ```
 
 | 层 | 职责 |
 | --- | --- |
-| **前端** | Next.js 静态导出，`go:embed` 内嵌进单二进制；可视化任务/资产/探索链路/覆盖图，人在环路对话 |
-| **server** | `net/http` 路由 + JWT 鉴权 + SSE；`Manager` 托管任务、引擎、DB store 的生命周期 |
-| **engine** | 每任务一个 `plannerLoop` + N 个 worker goroutine；意图领取、超时/暂停/drain |
-| **agent** | goals / planner / worker / mainagent，`ToolSet` 把双图暴露成 LLM 工具 |
-| **db** | 双图的 Postgres 落地（pgx）；schema 随 `go:embed` 每次启动幂等建表 |
-| **支撑** | 记录型 MITM 代理、审批门、异步补全、MCP/技能/记忆/报告 |
+| **前端** | Next.js 静态导出，`go:embed` 内嵌单二进制；双主题作战大屏、任务指挥舱、漏洞/资产/覆盖图谱与系统管理 |
+| **server** | `net/http` + JWT + SSE；Manager 托管任务与引擎；对话编排器处理三种执行方式；大屏/图谱聚合真实数据 |
+| **engine** | 每任务一个 `plannerLoop` + N 个 worker goroutine；事件驱动、意图领取、暂停/超时/收尾排空 |
+| **agent** | goals / planner / worker / mainagent / 编排角色；ToolSet 暴露双图、任务与企业工具 |
+| **db** | PostgreSQL 落地双图、会话/计划/子代理/事实黑板、漏洞/流量/审批/配置；启动幂等迁移 |
+| **支撑** | 记录型流量代理、审批门、漏洞情报、MCP/技能/知识库/报告/通知 |
 
-### 双图架构：探索图 + 资产图
-
-系统把「**目标是什么**」和「**测到了什么程度**」拆成两张相互独立、又通过锚点相连的图：
-
-- **资产图（Asset Graph，全局共享）**：跨任务同一份的资产真值库。节点为 `root_domain / subdomain / ip / service / app / endpoint`，归属公司；域名→子域→服务→端点的父子关系与去重 key 全部由程序计算，agent 只提交原始信息。
-- **探索图（Exploration Graph，每任务独立）**：一次任务的“思考与推进”过程。节点为 `goal（目标）/ intent（意图）/ fact（事实）/ finding（漏洞）/ hint（提示）`，靠 `spawns / derived_from / yields / proves` 等边连成**血缘链**，回答“哪个方向派生自哪些事实、产出了什么”。
-- **两图靠锚点相连**：`exploration_anchors(node_id, asset_id)` 把意图/事实/漏洞锚定到具体资产上——于是既能从“探索方向”看它打的是哪些资产，也能从“某个资产”反查它在本任务被哪些意图测过、得出过哪些事实。这也支撑了**资产测试覆盖度**与**资产覆盖图**（范围内资产 + 已测高亮）。
+### 双图架构
 
 ```mermaid
 flowchart LR
   subgraph EG["探索图（每任务独立 · 推进链）"]
     direction TB
-    G["goal 目标"]
-    I1["intent 意图 A"]
-    F1["fact 事实"]
-    I2["intent 意图 B"]
-    FD["finding 漏洞"]
-    G -->|spawns| I1
-    I1 -->|yields| F1
-    F1 -->|derived_from| I2
-    I2 -->|proves| FD
+    G["goal 目标"] -->|spawns| I1["intent 意图 A"]
+    I1 -->|yields| F1["fact 事实"]
+    F1 -->|derived_from| I2["intent 意图 B"]
+    I2 -->|proves| FD["finding 漏洞"]
   end
   subgraph AG["资产图（全局共享 · 真值库）"]
     direction TB
-    RD["root_domain"]
-    SD["subdomain"]
-    SV["service"]
-    EP["endpoint"]
-    RD --> SD --> SV --> EP
+    RD["root_domain"] --> SD["subdomain"] --> SV["service"] --> EP["endpoint"]
   end
   I1 -. anchor .-> SD
   F1 -. anchor .-> SV
@@ -422,11 +306,11 @@ flowchart LR
   FD -. anchor .-> EP
 ```
 
-> 分工：**planner** 读探索图态势、判目标、只在有未覆盖的新方向时派**意图**进 frontier；**worker** 领**一条意图**、用真实工具执行、把新资产/事实/漏洞写回两图后即停。资产图是共享事实，探索图是每任务的推进链。
+- **资产图**：跨任务共享的资产真值库；域名/子域/主机/服务/端点父子关系与去重由程序计算，agent 只提交原始信息。
+- **探索图**：每任务独立的推理与推进过程，节点为 goal / intent / fact / finding / hint，靠血缘边与锚点连接资产，支撑攻击链溯源与资产测试覆盖度。
+- **分工**：planner 读探索图态势并派意图；worker 领意图执行工具并写回；审计型证据由程序校验。
 
-### 引擎与意图生命周期（一次探索的闭环）
-
-引擎是**事件驱动**的闭环：图一变就唤醒 planner，planner 派意图，worker 领意图执行并写回，写回又触发下一轮——直到目标被证明（`prove_goal`）。
+### 引擎闭环与目标收尾
 
 ```mermaid
 sequenceDiagram
@@ -435,65 +319,41 @@ sequenceDiagram
   participant P as planner
   participant FR as frontier 意图队列
   participant W as worker
-  participant PX as 记录代理
+  participant PX as 记录代理 / 工具
   participant DB as 双图 + activity
-
   EV-->>P: 唤醒
-  P->>DB: 读态势(graph_overview 预取 + coverage/scope)
-  P->>FR: 派 0..N 个意图(带 asset_ids)
-  Note over P,FR: 大多数唤醒派 0 个——无新方向即结束
+  P->>DB: 读态势（目标 / 覆盖 / 范围 / 约束）
+  P->>FR: 派 0..N 个意图（带 asset_ids）
   W->>FR: claimNext 领一条意图
-  W->>DB: 取意图 asset_ids 的原始资产作为初始信息
-  W->>PX: 真实工具执行(Kali / Bash / HTTP)
-  PX-->>W: 响应(全程留痕 + CA 验证)
-  W->>DB: 写回 fact / asset / finding + 每步 activity
-  DB-->>EV: 图变更
-  EV-->>P: 再次唤醒(闭环)
+  W->>PX: 真实执行（Kali / Bash / HTTP / MCP）
+  PX-->>W: 响应（全程留痕）
+  W->>DB: 写回 fact / asset / finding + activity
+  DB-->>EV: 图变更，再次唤醒
 ```
 
-### worker 间的过程级信息交换
+- 目标达成（`prove_goal` / `goal_met`）时：若没有未完成意图则完成；若仍有 open/running 意图则进入**收尾排空**，planner 停止新增意图，等剩余意图执行完毕再完成，并记录真实收尾过程。
+- 失败与重试：LLM 异常（额度/超时）自动暂停并保留成果；计划步骤可重试并标记 blocked；任务重启后自动恢复中断状态。
 
-一次深入的探索里，很多有价值的观察（某个报错、某段响应、某个隐藏参数）出现在一个 worker 的**执行过程**中，却未必被写成正式 fact。为避免重复劳动、让链路上的 worker 能站在彼此的肩膀上，worker 具备**跨 work 检索过程**的能力：
+### 过程级信息交换与共享 todolist
 
-- `search_all_worker_traces(q)`：在**本任务其他 work 的执行过程**里按关键字检索（自动排除自己这条意图的步骤），命中项带 `intent_id`；
-- `list_worker_traces` / `get_worker_trace(intent_id, step_ids=[…])`：先看有哪些 work 跑过，再取某个 work 具体几步的完整内容做细节交换。
+- `search_all_worker_traces` / `list_worker_traces` / `get_worker_trace`：跨 work 检索本任务其他 worker 的执行步骤，复用过程中的观察，边界仍是各 worker 只执行自己领到的意图。
+- planner 维护按任务保留、跨唤醒共享的 todolist，按前置依赖逐步派发多步利用链，避免一次性并行展开导致失序或重复。
 
-这样即便探索图上还没有对应的 fact，后续 worker 也能复用他人过程中的观察——**信息在 worker 之间以“执行过程”为粒度流动**，而边界不变（每个 worker 仍只做自己领到的那条意图）。
+### 编排与安全治理
 
-```mermaid
-flowchart LR
-  WA["worker A（意图 #12）"] -->|"每步 activity"| ACT[("探索图 · activity 过程库")]
-  WB["worker B（意图 #34）"] -->|"每步 activity"| ACT
-  WC["worker C（意图 #56）"] ==>|"1) search_all_worker_traces(q)"| ACT
-  ACT ==>|"2) 命中 A/B 的步骤（排除自己）"| WC
-  WC ==>|"3) get_worker_trace(id, step_ids)"| ACT
-  ACT ==>|"4) 返回完整过程内容"| WC
-```
+- `plan_execute` 与 `supervisor` 复用任务写入工具、证据引用校验、项目事实黑板、推进检查点与会话 token 预算；`single` 路径的上下文、工具和结束语义保持独立。
+- 漏洞情报、知识库/历史漏洞注入仅按设置作用于计划执行/专家协作（默认关闭自动注入）；单兵模式不自动注入。
+- 拦截审批、资产边界、运行窗口与审计日志贯穿三种模式；默认策略可审计、可回退。
 
-### planner 多轮共享 todolist → 稳定的攻击链路
+## 文档索引
 
-真实攻击链往往是**有前后依赖的多步序列**（如：发现注入点 → 拿到凭据 → 横向 → 提权），一次性把这些并行派下去只会乱套。planner 因此持有一份**按任务保留、跨唤醒共享的规划待办（todolist）**：
-
-- planner 是事件驱动的——图一变就被唤醒，但**每次唤醒是全新会话**；共享的 todolist 让它把一条串行利用链**记录一次**、然后在后续多轮里**按依赖逐步派意图**，而不是把整条链在一轮里全部前置展开；
-- 每轮只对「前置步骤已完成、其依赖的 fact 已存在」的下一步派意图，并随进展更新清单（把已被 fact 满足的步骤标完成）。
-
-```mermaid
-flowchart TB
-  subgraph TODO["共享 todolist（按任务保留 · 跨唤醒常驻）"]
-    direction LR
-    T1["1 注入点　[已完成]"]
-    T2["2 取凭据　[进行中]"]
-    T3["3 横向　[待前置]"]
-    T4["4 提权　[待前置]"]
-    T1 -.前置满足.-> T2 -.-> T3 -.-> T4
-  end
-  R1["第 1 轮唤醒　派意图①"] --> T1
-  R2["第 2 轮（①产出 fact）　派意图②"] --> T2
-  R3["第 3 轮（②产出 fact）　派意图③"] --> T3
-```
-
-于是攻击链在“事件驱动 + 无状态会话”的环境下依然**稳定推进、不重复、不错序**——这是 Disposition 能自主走完多步利用链的关键。
-
+- [文档总索引](docs/README.md)
+- [部署指南](docs/部署指南.md)
+- [使用指南](docs/使用指南.md)
+- [任务运行窗口](docs/2026-11-26-任务运行窗口.md) · [网络空间搜索引擎](docs/2026-11-27-网络空间搜索引擎.md) · [LLM 异常暂停与通知](docs/2026-12-02-LLM异常暂停与通知.md)
+- [交付报告规范](docs/交付报告规范.md) · [漏洞多流量证据](docs/漏洞流量证据.md)
+- [开发文档索引](dev_docs/【持续维护】README.md)
+- [开发规范](CLAUDE.md) · [参与开发](CONTRIBUTING.md) · [安全问题报告](SECURITY.md)
 
 ## 许可与免责声明
 

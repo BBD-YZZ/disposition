@@ -1,6 +1,8 @@
 ---
 name: application-security-testing
 description: 为整套产品规划授权安全评估，按代码、Web 应用、API 和 OWASP 覆盖范围拆分 Disposition 任务，并汇总有证据支持的结果。用户提出整体安全审查、发布前评估或尚未确定测试类型时使用。
+tags:
+  cwe: [CWE-20, CWE-22, CWE-78, CWE-79, CWE-89, CWE-94, CWE-200, CWE-284, CWE-287, CWE-306, CWE-352, CWE-434, CWE-502, CWE-611, CWE-639, CWE-798, CWE-862, CWE-918]
 license: Apache-2.0
 metadata:
   author: usestrix

@@ -295,7 +295,7 @@ export default function DashboardPage() {
         setAssetCounts(counts ?? {});
         setAgents(agentList);
         setMcpServers(mcpList);
-        setSkills(skillList);
+        setSkills(skillList.skills);
         setTools(toolList);
         setLLMProfiles(profileList);
         setUsageStats(usage);

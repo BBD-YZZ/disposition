@@ -448,6 +448,20 @@ func (n *Notifier) renderBatch(ctx context.Context, deliveries []*db.Notificatio
 
 // itemFor 把事件快照渲染成待推送条目，顺带解析资产名与详情回链。
 func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL string) (notify.Item, error) {
+	if snap.Kind == notify.EventWorkflowHitl {
+		item := notify.Item{
+			EventKind: snap.Kind,
+			Name:      snap.Name,
+			VulnClass: snap.VulnClass,
+			Severity:  snap.Severity,
+			Summary:   snap.Summary,
+		}
+		// 回链直接指向全局审批中心；未配置 public_base_url 时不带按钮。
+		if baseURL != "" {
+			item.DetailURL = fmt.Sprintf("%s/system/intercept/approvals", baseURL)
+		}
+		return item, nil
+	}
 	if snap.Kind == notify.EventTaskLLMError {
 		item := notify.Item{
 			TaskID:    snap.TaskID,

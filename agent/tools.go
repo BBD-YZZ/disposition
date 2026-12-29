@@ -53,8 +53,10 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 // One ToolSet is created per planner/worker run; per-run signals live here.
 type ToolSet struct {
 	findingRecorder FindingRecorder
-	as              *db.AssetStore   // asset store (optional; nil = asset tools not available)
-	cs              *db.CompanyStore // company store (optional)
+	finder          FindingSearcher   // 跨任务历史发现检索（nil = search_findings 不可用）
+	knowledge       KnowledgeSearcher // 平台安全知识库 RAG 检索（nil = search_knowledge 不可用）
+	as              *db.AssetStore    // asset store (optional; nil = asset tools not available)
+	cs              *db.CompanyStore  // company store (optional)
 	ts              *db.ExplorationStore
 	worker          string
 	taskID          int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
@@ -1326,6 +1328,9 @@ func (t *ToolSet) goalMet() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			t.GoalMet = true
 			t.Reason = a.Reason
+			if n, err := t.ts.CountActiveIntents(); err == nil && n > 0 {
+				return actool.Text(fmt.Sprintf("acknowledged: goal marked met；仍有 %d 个未完成意图，将在它们执行完毕后自动结束任务", n)), nil
+			}
 			return actool.Text("acknowledged: goal marked met"), nil
 		})
 }
@@ -2153,6 +2158,10 @@ func (t *ToolSet) listWorkerTraces() actool.CoreTool {
 func (t *ToolSet) PlannerTools() []actool.CoreTool {
 	return []actool.CoreTool{
 		t.graphOverview(), t.listFindings(), t.listFacts(), t.nodeDetail(),
+		// search_findings：跨任务历史漏洞知识库检索（本任务内查重用 list_findings）。
+		t.searchFindings(),
+		// search_knowledge：平台安全知识库 RAG 检索（漏洞原理/检测方法/绕过技巧）。
+		t.searchKnowledge(),
 		// cold-digest §6.1: restore folded cold nodes (digest body → members → detail).
 		t.expandDigest(),
 		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.listGoals(), t.addIntent(), t.proveGoal(), t.goalMet(),

@@ -66,3 +66,8 @@ cyberspace-search.key
 /bench/
 /Dockerfile.bench
 /Dockerfile.bench.v2
+
+# 本地工具状态与外部设计参考仓库（体积大，不提交）
+.trae/
+.trae-cn/
+skills/taste-skill/

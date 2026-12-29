@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"strings"
 	"time"
 )
 
@@ -25,7 +26,7 @@ SELECT c.llm_profile_id, c.created_at::text,
        COALESCE(sum(ca.input_tokens),0), COALESCE(sum(ca.output_tokens),0),
        COALESCE(sum(ca.cache_read_tokens),0), COALESCE(sum(ca.cache_write_tokens),0)
 FROM conversations c
-LEFT JOIN conversation_activities ca ON ca.conversation_id = c.id AND ca.kind = 'result'
+LEFT JOIN conversation_activities ca ON ca.conversation_id = c.id AND ca.kind IN ('result','decision_usage')
 GROUP BY c.id`)
 	if err != nil {
 		return nil, err
@@ -47,6 +48,13 @@ GROUP BY c.id`)
 	return out, rows.Err()
 }
 
+// 会话执行引擎模式（conversations.mode）。single 为默认的现有单兵执行。
+const (
+	ConversationModeSingle      = "single"
+	ConversationModePlanExecute = "plan_execute"
+	ConversationModeSupervisor  = "supervisor"
+)
+
 // Conversation is one ChatGPT-style chat thread bound to an agent key. It lives
 // independent of the pentest exploration graph — see schema.sql §I.
 type Conversation struct {
@@ -56,22 +64,30 @@ type Conversation struct {
 	LLMProfileID *int64     `json:"llm_profile_id,omitempty"`
 	Pinned       bool       `json:"pinned"`
 	PinnedAt     *time.Time `json:"pinned_at,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	Mode         string     `json:"mode"` // single | plan_execute | supervisor
+	// 并行派发开关：仅 supervisor 生效；关闭时一轮最多派发一个子任务。
+	ParallelSubAgents bool `json:"parallel_subagents"`
+	// 从零上下文：仅 supervisor 生效；开启后为会话分配隔离项目 key/工作区，忽略历史项目事实、历史产物与跨任务漏洞。
+	FreshContext bool      `json:"fresh_context"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // ConversationPatch updates only the fields whose pointers are non-nil.
 type ConversationPatch struct {
-	Title  *string
-	Pinned *bool
+	Title             *string
+	Pinned            *bool
+	Mode              *string
+	ParallelSubAgents *bool
+	FreshContext      *bool
 }
 
-const convCols = `id, agent_key, title, llm_profile_id, pinned_at, created_at, updated_at`
+const convCols = `id, agent_key, title, llm_profile_id, pinned_at, created_at, updated_at, mode, parallel_subagents, fresh_context`
 
 func scanConv(row interface{ Scan(...any) error }) (Conversation, error) {
 	var c Conversation
 	var pinnedAt sql.NullTime
-	err := row.Scan(&c.ID, &c.AgentKey, &c.Title, &c.LLMProfileID, &pinnedAt, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.ID, &c.AgentKey, &c.Title, &c.LLMProfileID, &pinnedAt, &c.CreatedAt, &c.UpdatedAt, &c.Mode, &c.ParallelSubAgents, &c.FreshContext)
 	if pinnedAt.Valid {
 		c.Pinned = true
 		c.PinnedAt = &pinnedAt.Time
@@ -178,9 +194,12 @@ func (d *DB) UpdateConversation(id int64, patch ConversationPatch) (*Conversatio
 		WHEN $4::boolean IS NULL THEN pinned_at
 		WHEN $4::boolean THEN COALESCE(pinned_at, now())
 		ELSE NULL
-	END
+	END,
+	mode = COALESCE($5, mode),
+	parallel_subagents = COALESCE($6::boolean, parallel_subagents),
+	fresh_context = COALESCE($7::boolean, fresh_context)
 WHERE id=$1
-RETURNING `+convCols, id, patch.Title != nil, patch.Title, patch.Pinned))
+RETURNING `+convCols, id, patch.Title != nil, patch.Title, patch.Pinned, patch.Mode, patch.ParallelSubAgents, patch.FreshContext))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -231,15 +250,27 @@ func (d *DB) DeleteConversations(ids []int64) ([]int64, error) {
 	return deleted, rows.Err()
 }
 
+// activityLane 由 worker 前缀派生事件泳道：plan:<n> / sub:<role>:<n> 是编排子任务，
+// 其余（含空）归主线程 main。显式设置了 Lane 的优先用它。
+func activityLane(a Activity) string {
+	if a.Lane != "" {
+		return a.Lane
+	}
+	if strings.HasPrefix(a.Worker, "plan:") || strings.HasPrefix(a.Worker, "sub:") {
+		return a.Worker
+	}
+	return "main"
+}
+
 // AppendConvActivity records one step of a conversation (human message or an agent
 // execution step) and returns its id. Mirrors ExplorationStore.AppendActivity but
 // keyed by conversation_id. Reuses the Activity struct (NodeID is ignored here).
 func (d *DB) AppendConvActivity(convID int64, a Activity) (int64, error) {
 	var id int64
 	err := d.QueryRow(`
-INSERT INTO conversation_activities(conversation_id, worker, kind, tool, tool_use_id, is_error, summary, detail, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
-VALUES ($1,NULLIF($2,''),NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),$6,NULLIF($7,''),NULLIF($8,''),$9,$10,$11,$12)
-RETURNING id`, convID, utf8Clean(a.Worker), utf8Clean(a.Kind), utf8Clean(a.Tool), utf8Clean(a.ToolUseID), a.IsError,
+INSERT INTO conversation_activities(conversation_id, worker, lane, kind, tool, tool_use_id, is_error, summary, detail, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+VALUES ($1,NULLIF($2,''),$3,NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13)
+RETURNING id`, convID, utf8Clean(a.Worker), activityLane(a), utf8Clean(a.Kind), utf8Clean(a.Tool), utf8Clean(a.ToolUseID), a.IsError,
 		utf8Clean(a.Summary), utf8Clean(a.Detail), a.InputTokens, a.OutputTokens, a.CacheReadTokens, a.CacheWriteTokens).Scan(&id)
 	return id, err
 }
@@ -250,7 +281,7 @@ func (d *DB) ConvActivityList(convID, sinceID int64, limit int) ([]Activity, int
 	if limit <= 0 {
 		limit = 500
 	}
-	const cols = `id, COALESCE(worker,''), COALESCE(kind,''), COALESCE(tool,''), COALESCE(tool_use_id,''), is_error, COALESCE(summary,''), created_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens`
+	const cols = `id, COALESCE(worker,''), COALESCE(lane,'main'), COALESCE(kind,''), COALESCE(tool,''), COALESCE(tool_use_id,''), is_error, COALESCE(summary,''), created_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens`
 	rows, err := d.Query(`SELECT `+cols+`
 FROM conversation_activities WHERE conversation_id=$1 AND id>$2 ORDER BY id LIMIT $3`, convID, sinceID, limit)
 	if err != nil {
@@ -261,7 +292,7 @@ FROM conversation_activities WHERE conversation_id=$1 AND id>$2 ORDER BY id LIMI
 	cursor := sinceID
 	for rows.Next() {
 		var a Activity
-		if err := rows.Scan(&a.ID, &a.Worker, &a.Kind, &a.Tool, &a.ToolUseID, &a.IsError, &a.Summary, &a.CreatedAt,
+		if err := rows.Scan(&a.ID, &a.Worker, &a.Lane, &a.Kind, &a.Tool, &a.ToolUseID, &a.IsError, &a.Summary, &a.CreatedAt,
 			&a.InputTokens, &a.OutputTokens, &a.CacheReadTokens, &a.CacheWriteTokens); err != nil {
 			return nil, sinceID, err
 		}
@@ -282,7 +313,7 @@ func (d *DB) ConvActivityPage(convID, before int64, limit int) ([]Activity, bool
 	if limit <= 0 {
 		limit = 200
 	}
-	const cols = `id, COALESCE(worker,''), COALESCE(kind,''), COALESCE(tool,''), COALESCE(tool_use_id,''), is_error, COALESCE(summary,''), created_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens`
+	const cols = `id, COALESCE(worker,''), COALESCE(lane,'main'), COALESCE(kind,''), COALESCE(tool,''), COALESCE(tool_use_id,''), is_error, COALESCE(summary,''), created_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens`
 	// fetch one extra row to detect whether older history remains before this window.
 	rows, err := d.Query(`SELECT `+cols+`
 FROM conversation_activities
@@ -295,7 +326,7 @@ ORDER BY id DESC LIMIT $3`, convID, before, limit+1)
 	desc := []Activity{}
 	for rows.Next() {
 		var a Activity
-		if err := rows.Scan(&a.ID, &a.Worker, &a.Kind, &a.Tool, &a.ToolUseID, &a.IsError, &a.Summary, &a.CreatedAt,
+		if err := rows.Scan(&a.ID, &a.Worker, &a.Lane, &a.Kind, &a.Tool, &a.ToolUseID, &a.IsError, &a.Summary, &a.CreatedAt,
 			&a.InputTokens, &a.OutputTokens, &a.CacheReadTokens, &a.CacheWriteTokens); err != nil {
 			return nil, false, err
 		}
@@ -314,6 +345,19 @@ ORDER BY id DESC LIMIT $3`, convID, before, limit+1)
 		out[len(desc)-1-i] = a
 	}
 	return out, hasMore, nil
+}
+
+// LastUserMessage 返回会话最近一条用户消息的完整内容（Detail 保存原文，缺省回退 Summary）。
+// 用于专家协作断点续派时重建用户目标。
+func (d *DB) LastUserMessage(convID int64) (string, error) {
+	var text sql.NullString
+	err := d.QueryRow(`
+SELECT COALESCE(NULLIF(detail,''), summary) FROM conversation_activities
+WHERE conversation_id=$1 AND kind='user' ORDER BY id DESC LIMIT 1`, convID).Scan(&text)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return text.String, err
 }
 
 // ConvActivityDetail lazily returns the full detail blob for one step.

@@ -107,6 +107,45 @@ ORDER BY SUM(input_tokens) + SUM(output_tokens) DESC, model`, taskID)
 	return out, rows.Err()
 }
 
+// WorkflowUsageRow 是工作流运行按节点/模型汇总的 LLM 用量（来自 llm_usage 台账）。
+// Worker 形如 "workflow:<nodeID>"，Model 为实际调用的模型名（费用按模型单价计算）。
+type WorkflowUsageRow struct {
+	Worker           string
+	Model            string
+	ProfileName      string
+	Calls            int
+	InputTokens      int
+	OutputTokens     int
+	CacheReadTokens  int
+	CacheWriteTokens int
+}
+
+// TaskLLMUsageByWorkerModel 汇总某个 task_id（工作流使用 "workflow:<runID>"）按节点与模型分组的用量。
+func (d *DB) TaskLLMUsageByWorkerModel(taskID string) ([]WorkflowUsageRow, error) {
+	rows, err := d.Query(`
+SELECT COALESCE(worker,''), COALESCE(model,''), COALESCE(profile_name,''), COUNT(*),
+       COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
+       COALESCE(SUM(cache_read),0), COALESCE(SUM(cache_write),0)
+FROM llm_usage
+WHERE COALESCE(task_id,'') = $1
+GROUP BY 1,2,3
+ORDER BY 1,2`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []WorkflowUsageRow{}
+	for rows.Next() {
+		var r WorkflowUsageRow
+		if err := rows.Scan(&r.Worker, &r.Model, &r.ProfileName, &r.Calls,
+			&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheWriteTokens); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // ProfileUsage aggregates the whole ledger's token spend for one LLM profile
 // (global, all tasks). Powers the dashboard's per-profile token card (new source).
 type ProfileUsage struct {

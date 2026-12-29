@@ -51,7 +51,7 @@ func run() int {
 		// 默认只监听回环：裸机部署不会因为忘记改参数而把控制台暴露到公网。
 		// 需要局域网/公网访问时显式传 -addr :8787（Docker 镜像的 CMD 已显式传入）。
 		addr    = flag.String("addr", "127.0.0.1:8787", "HTTP listen address")
-		dataDir = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for SQLite stores (default: data/ next to the executable)")
+		dataDir = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for runtime files (JWT key, task workspaces, local files; default: data/ next to the executable)")
 		proxy   = flag.String("proxy", "127.0.0.1:8788", "traffic recording proxy address (empty to disable)")
 	)
 	flag.Parse()
