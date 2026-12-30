@@ -1,23 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" role="img" aria-label="Disposition">
   <defs>
-    <linearGradient id="dg" x1="10" y1="4" x2="54" y2="60" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#3fe8ff" />
-      <stop offset="1" stop-color="#5b6cff" />
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#25262e" />
+      <stop offset="0.52" stop-color="#15161a" />
+      <stop offset="1" stop-color="#090a0d" />
     </linearGradient>
+    <radialGradient id="glow" cx="0.78" cy="0.12" r="0.88">
+      <stop offset="0" stop-color="#ff6a3d" stop-opacity="0.34" />
+      <stop offset="0.5" stop-color="#ff6a3d" stop-opacity="0.06" />
+      <stop offset="1" stop-color="#ff6a3d" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="flame" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#ffb588" />
+      <stop offset="0.45" stop-color="#f66e3f" />
+      <stop offset="1" stop-color="#c73f21" />
+    </linearGradient>
+    <linearGradient id="ivory" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffdf8" />
+      <stop offset="1" stop-color="#e9e0d2" />
+    </linearGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="1.4" stdDeviation="1.5" flood-color="#ff5a2c" flood-opacity="0.35" />
+    </filter>
   </defs>
-  <path
-    d="M32 3.5 55 15v18.6C55 45.9 45.7 55.4 32 60.5 18.3 55.4 9 45.9 9 33.6V15L32 3.5Z"
-    fill="none"
-    stroke="url(#dg)"
-    stroke-width="2.6"
-    stroke-linejoin="round"
-  />
-  <circle cx="32" cy="32" r="7.6" fill="none" stroke="url(#dg)" stroke-width="2.6" />
-  <circle cx="32" cy="32" r="2.2" fill="url(#dg)" />
-  <path
-    d="M32 14.5v5.2M32 44.3v5.2M14.5 32h5.2M44.3 32h5.2"
-    stroke="url(#dg)"
-    stroke-width="2.6"
-    stroke-linecap="round"
-  />
+  <rect width="64" height="64" rx="15.5" fill="url(#tile)" />
+  <rect width="64" height="64" rx="15.5" fill="url(#glow)" />
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.75" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1.5" />
+  <path d="M13 5.5H51" stroke="rgba(255,255,255,0.10)" stroke-width="1" stroke-linecap="round" />
+  <g filter="url(#soft)" fill="none" stroke-linecap="round">
+    <path d="M21.5 18H30A14 14 0 0 1 43.16 27.21" stroke="url(#flame)" stroke-width="5.4" />
+    <path d="M43.16 36.79A14 14 0 0 1 30 46H21.5" stroke="url(#flame)" stroke-width="5.4" />
+    <path d="M19 17.5v29" stroke="url(#ivory)" stroke-width="5.4" />
+    <path d="M35.8 32h14.5" stroke="url(#flame)" stroke-width="2.1" />
+    <circle cx="31.8" cy="32" r="2.9" fill="url(#ivory)" stroke="none" />
+    <path d="M31.8 22.8v3.1M31.8 38.1v3.1" stroke="#ff9d73" stroke-width="1.7" />
+  </g>
 </svg>

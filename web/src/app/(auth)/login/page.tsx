@@ -117,15 +117,29 @@ export default function LoginPage() {
             <span className="text-[12.5px] text-muted-foreground">本地部署 · 仅限授权测试</span>
           </div>
 
-          <div className="relative space-y-6">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo.png"
-              alt="Disposition"
-              width={56}
-              height={56}
-              className="size-14 object-contain"
-            />
+          <div className="relative space-y-7">
+            <div className="flex items-center gap-4">
+              <div className="relative shrink-0">
+                <div aria-hidden className="absolute -inset-4 rounded-[26px] bg-primary/20 blur-2xl" />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/logo.svg"
+                  alt="Disposition"
+                  width={64}
+                  height={64}
+                  className="relative size-16 rounded-[18px] shadow-[0_22px_55px_-18px_rgba(189,74,39,0.7)] ring-1 ring-black/10"
+                />
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <div className="tech font-medium text-[11px] uppercase tracking-[0.34em] text-foreground/80">
+                  Disposition
+                </div>
+                <div className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+                  <span className="h-px w-5 bg-primary/60" />
+                  <span className="tech uppercase tracking-[0.18em]">Pentest Command Deck</span>
+                </div>
+              </div>
+            </div>
             <div className="space-y-3">
               <h1 className="max-w-sm font-semibold text-[32px] leading-[1.15] tracking-[-0.02em]">
                 自主渗透测试
@@ -160,16 +174,21 @@ export default function LoginPage() {
         {/* Right panel — 登录卡 */}
         <section className="glass-panel animate-rise relative overflow-hidden rounded-[var(--radius)] p-6 [animation-delay:80ms] sm:p-8 lg:p-10">
           {/* 小屏品牌行 */}
-          <div className="mb-8 flex items-center gap-2.5 lg:hidden">
+          <div className="mb-8 flex items-center gap-3 lg:hidden">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/logo.png"
+              src="/logo.svg"
               alt="Disposition"
-              width={32}
-              height={32}
-              className="size-8 object-contain"
+              width={40}
+              height={40}
+              className="size-10 rounded-[11px] shadow-[0_10px_24px_-10px_rgba(189,74,39,0.65)] ring-1 ring-black/10"
             />
-            <span className="font-semibold text-[15px] tracking-[-0.01em]">Disposition</span>
+            <span className="grid min-w-0 leading-tight">
+              <span className="font-semibold text-[15px] tracking-[-0.01em]">Disposition</span>
+              <span className="tech text-[10.5px] uppercase tracking-[0.2em] text-muted-foreground">
+                Pentest Command Deck
+              </span>
+            </span>
           </div>
 
           <div className="mb-8 space-y-1.5">

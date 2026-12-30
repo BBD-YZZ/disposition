@@ -79,15 +79,29 @@ export default function SetupPage() {
             <span className="mono-label text-foreground/70">首次启动 · 未初始化</span>
           </div>
 
-          <div className="relative space-y-5">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo.png"
-              alt="Disposition"
-              width={56}
-              height={56}
-              className="size-14 object-contain"
-            />
+          <div className="relative space-y-6">
+            <div className="flex items-center gap-4">
+              <div className="relative shrink-0">
+                <div aria-hidden className="absolute -inset-4 rounded-[26px] bg-primary/20 blur-2xl" />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/logo.svg"
+                  alt="Disposition"
+                  width={64}
+                  height={64}
+                  className="relative size-16 rounded-[18px] shadow-[0_22px_55px_-18px_rgba(189,74,39,0.7)] ring-1 ring-black/10"
+                />
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <div className="tech font-medium text-[11px] uppercase tracking-[0.34em] text-foreground/80">
+                  Disposition
+                </div>
+                <div className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+                  <span className="h-px w-5 bg-primary/60" />
+                  <span className="tech uppercase tracking-[0.18em]">First-run Setup</span>
+                </div>
+              </div>
+            </div>
             <h1 className="max-w-xs text-2xl font-semibold leading-tight tracking-tight">
               设置管理员密码
               <span className="mt-1 block text-primary">开启控制台</span>

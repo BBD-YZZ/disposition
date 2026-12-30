@@ -42,14 +42,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           <SidebarMenuItem>
             <SidebarMenuButton asChild size="lg" tooltip={APP_CONFIG.name} className="hover:bg-transparent">
               <Link prefetch={false} href="/dashboard" className="flex items-center gap-2.5">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-border bg-card">
+                <span className="relative flex size-8 shrink-0 items-center justify-center">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src="/logo.png"
+                    src="/logo.svg"
                     alt="Disposition"
-                    width={18}
-                    height={18}
-                    className="size-[18px] object-contain"
+                    width={32}
+                    height={32}
+                    className="size-8 rounded-[8px] shadow-[0_8px_18px_-10px_rgba(189,74,39,0.65)] ring-1 ring-black/10"
                   />
                 </span>
                 <span className="grid min-w-0 leading-tight group-data-[collapsible=icon]:hidden">
