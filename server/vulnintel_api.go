@@ -259,12 +259,26 @@ func (s *Server) vulnintelAssetMatches(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	rows, err := s.m.vulnintel.ListAssetMatches(r.Context(), 0, 0, limit)
+	if limit > 200 {
+		limit = 50
+	}
+	offset := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("offset")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+	rows, total, err := s.m.vulnintel.ListAssetMatchesPage(r.Context(), 0, 0, limit, offset)
 	if err != nil {
 		writeErr(w, 500, "读取资产联动命中失败: "+err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"matches": rows})
+	writeJSON(w, 200, map[string]any{
+		"matches": rows,
+		"total":   total,
+		"limit":   limit,
+		"offset":  offset,
+	})
 }
 
 // --- 连通性诊断 ---

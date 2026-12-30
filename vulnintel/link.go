@@ -395,23 +395,38 @@ func (s *Store) ReplaceAssetMatches(ctx context.Context, matches []AssetVulnMatc
 
 // ListAssetMatches 查资产命中（taskID / assetID 传 0 表示不限）。
 func (s *Store) ListAssetMatches(ctx context.Context, taskID, assetID int64, limit int) ([]AssetMatchRow, error) {
+	rows, _, err := s.ListAssetMatchesPage(ctx, taskID, assetID, limit, 0)
+	return rows, err
+}
+
+// ListAssetMatchesPage 按 offset/limit 分页查询资产命中，同时返回过滤后的总数，
+// 供管理页分页展示，避免命中较多时把整页拉得很长。
+func (s *Store) ListAssetMatchesPage(ctx context.Context, taskID, assetID int64, limit, offset int) ([]AssetMatchRow, int64, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `
-SELECT m.asset_id,
-       COALESCE(NULLIF(a.url,''), NULLIF(a.domain,''), NULLIF(a.ip,''), 'asset#' || a.id::text),
-       m.cve_id, m.product, m.technology, c.severity, c.cvss_score, c.kev
+	if offset < 0 {
+		offset = 0
+	}
+	const filter = `
 FROM vuln_asset_matches m
 JOIN assets a ON a.id = m.asset_id
 JOIN vuln_cves c ON c.cve_id = m.cve_id
 WHERE ($1::bigint = 0 OR m.asset_id = $1)
   AND ($2::bigint = 0 OR $2::bigint = ANY(a.task_ids)
-       OR EXISTS (SELECT 1 FROM task_asset_links l WHERE l.task_id = $2 AND l.asset_id = m.asset_id))
+       OR EXISTS (SELECT 1 FROM task_asset_links l WHERE l.task_id = $2 AND l.asset_id = m.asset_id))`
+	var total int64
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*)`+filter, assetID, taskID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT m.asset_id,
+       COALESCE(NULLIF(a.url,''), NULLIF(a.domain,''), NULLIF(a.ip,''), 'asset#' || a.id::text),
+       m.cve_id, m.product, m.technology, c.severity, c.cvss_score, c.kev`+filter+`
 ORDER BY c.kev DESC, COALESCE(c.cvss_score, 0) DESC, m.asset_id ASC, m.cve_id ASC
-LIMIT $3`, assetID, taskID, limit)
+LIMIT $3 OFFSET $4`, assetID, taskID, limit, offset)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []AssetMatchRow{}
@@ -419,11 +434,11 @@ LIMIT $3`, assetID, taskID, limit)
 		var r AssetMatchRow
 		if err := rows.Scan(&r.AssetID, &r.AssetLabel, &r.CVEID, &r.Product, &r.Technology,
 			&r.Severity, &r.Score, &r.KEV); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // FormatHint 组装一条 hint 文本（同一资产多个 CVE 聚合为一条，KEV 在前）。

@@ -2,10 +2,11 @@
 
 import * as React from "react";
 
-import { Loader2Icon, PlugZapIcon, RefreshCwIcon, RotateCcwIcon, ZapIcon } from "lucide-react";
+import { ChevronDownIcon, Loader2Icon, PlugZapIcon, RefreshCwIcon, RotateCcwIcon, ZapIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Deck, DeckCell, DeckGrid, PageHeader, Signal } from "@/components/instrument";
+import { TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -107,13 +108,19 @@ function SourceState({ src }: { src: VulnIntelSyncSource }) {
 export default function VulnIntelPage() {
   const [status, setStatus] = React.useState<VulnIntelStatus | null>(null);
   const [assetMatches, setAssetMatches] = React.useState<VulnIntelAssetMatch[]>([]);
+  const [matchPage, setMatchPage] = React.useState(1);
+  const [matchPageSize, setMatchPageSize] = React.useState(10);
+  const [matchTotal, setMatchTotal] = React.useState(0);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [syncAction, setSyncAction] = React.useState<"" | "start" | "cancel">("");
   const [probing, setProbing] = React.useState(false);
   const [probe, setProbe] = React.useState<VulnIntelProbeResponse | null>(null);
+  const [configOpen, setConfigOpen] = React.useState(false);
   const seededRef = React.useRef(false);
+  const reqSeq = React.useRef(0);
+  const pageKeyRef = React.useRef("1:10");
 
   // 表单状态（凭据输入框永远留空，避免把脱敏掩码写回后端）。
   const [enabled, setEnabled] = React.useState(false);
@@ -145,43 +152,58 @@ export default function VulnIntelPage() {
   }, []);
 
   const load = React.useCallback(
-    async (opts?: { reseed?: boolean; silent?: boolean }) => {
+    async (opts?: { reseed?: boolean; silent?: boolean; page?: number; pageSize?: number }) => {
+      const seq = ++reqSeq.current;
       if (!opts?.silent) setLoading(true);
       setError("");
+      const page = Math.max(1, opts?.page ?? 1);
+      const pageSize = opts?.pageSize ?? 10;
       try {
-        const [next, matches] = await Promise.all([
+        const [next, pageRes] = await Promise.all([
           api.vulnIntelStatus(),
           // 资产命中列表失败不应阻断状态与配置展示。
-          api.vulnIntelAssetMatches(50).catch((e: unknown) => {
+          api.vulnIntelAssetMatches(pageSize, (page - 1) * pageSize).catch((e: unknown) => {
             console.warn("读取资产联动命中失败", e);
-            return [] as VulnIntelAssetMatch[];
+            return { matches: [] as VulnIntelAssetMatch[], total: 0 };
           }),
         ]);
+        if (seq !== reqSeq.current) return;
         setStatus(next);
-        setAssetMatches(matches);
+        setAssetMatches(pageRes.matches);
+        setMatchTotal(pageRes.total);
+        // 数据刷新后当前页可能越界（例如命中减少），自动回退到最后一页。
+        const totalPages = Math.max(1, Math.ceil(pageRes.total / pageSize));
+        if (page > totalPages) setMatchPage(totalPages);
         if (opts?.reseed || !seededRef.current) {
           seedForm(next.config);
           seededRef.current = true;
         }
       } catch (e) {
-        setError((e as Error).message);
+        if (seq === reqSeq.current) setError((e as Error).message);
       } finally {
-        if (!opts?.silent) setLoading(false);
+        if (seq === reqSeq.current && !opts?.silent) setLoading(false);
       }
     },
     [seedForm],
   );
 
   React.useEffect(() => {
-    void load({ reseed: true });
+    void load({ reseed: true, page: 1, pageSize: 10 });
   }, [load]);
 
   React.useEffect(() => {
+    const key = `${matchPage}:${matchPageSize}`;
+    if (pageKeyRef.current === key) return;
+    pageKeyRef.current = key;
+    void load({ page: matchPage, pageSize: matchPageSize });
+  }, [matchPage, matchPageSize, load]);
+
+  React.useEffect(() => {
     const timer = window.setInterval(() => {
-      if (!document.hidden) void load({ silent: true });
+      if (!document.hidden) void load({ silent: true, page: matchPage, pageSize: matchPageSize });
     }, 10_000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, matchPage, matchPageSize]);
 
   async function save() {
     setSaving(true);
@@ -228,7 +250,7 @@ export default function VulnIntelPage() {
     try {
       await api.cancelVulnIntelSync();
       toast.success("已发送中断请求");
-      await load({ silent: true });
+      await load({ silent: true, page: matchPage, pageSize: matchPageSize });
     } catch (e) {
       toast.error((e as Error).message || "中断失败");
     } finally {
@@ -301,7 +323,12 @@ export default function VulnIntelPage() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="secondary" disabled={loading} onClick={() => void load({ silent: false })}>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={loading}
+              onClick={() => void load({ page: matchPage, pageSize: matchPageSize })}
+            >
               <RefreshCwIcon className={loading ? "size-3.5 animate-spin" : "size-3.5"} />
               刷新
             </Button>
@@ -422,7 +449,7 @@ export default function VulnIntelPage() {
 
       <Deck
         title="资产联动命中"
-        hint="按资产 technologies 指纹与已知漏洞组件名宽匹配写入平台表；不改写任务图，仅编排/专家协作可见"
+        hint={`按资产 technologies 指纹与已知漏洞组件名宽匹配写入平台表；不改写任务图，仅编排/专家协作可见 · 共 ${matchTotal} 条`}
         bodyClassName="border-border/60 border-t"
       >
         {assetMatches.length === 0 ? (
@@ -430,8 +457,9 @@ export default function VulnIntelPage() {
             尚无命中：同步后会自动匹配；也可点击「立即同步」触发一轮匹配。
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] border-collapse text-left">
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[900px] border-collapse text-left">
               <thead>
                 <tr className="border-border/50 border-b bg-foreground/[0.02] text-[11px] text-muted-foreground uppercase tracking-[0.08em]">
                   <th className="px-3 py-2 font-normal">资产</th>
@@ -472,21 +500,90 @@ export default function VulnIntelPage() {
                 ))}
               </tbody>
             </table>
-          </div>
+            </div>
+            <TablePagination
+              page={matchPage}
+              pageSize={matchPageSize}
+              total={matchTotal}
+              pageSizeOptions={[10, 20, 50]}
+              onPageChange={setMatchPage}
+              onPageSizeChange={(size) => {
+                setMatchPage(1);
+                setMatchPageSize(size);
+              }}
+            />
+          </>
         )}
       </Deck>
 
       <Deck
         title="同步配置"
-        hint="修改后下一轮生效；凭据留空表示保持当前值"
-        bodyClassName="divide-border/40 divide-y border-border/60 border-t"
+        hint={
+          configOpen
+            ? "修改后下一轮生效；凭据留空表示保持当前值"
+            : "默认收起，点击「展开配置」修改同步策略与凭据"
+        }
+        bodyClassName={configOpen ? "divide-border/40 divide-y border-border/60 border-t" : undefined}
         actions={
-          <Button size="sm" disabled={saving || !cfg} onClick={() => void save()}>
-            {saving && <Loader2Icon className="size-3.5 animate-spin" />}
-            保存配置
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {configOpen && (
+              <Button size="sm" disabled={saving || !cfg} onClick={() => void save()}>
+                {saving && <Loader2Icon className="size-3.5 animate-spin" />}
+                保存配置
+              </Button>
+            )}
+            <Button size="sm" variant="outline" onClick={() => setConfigOpen((v) => !v)}>
+              <ChevronDownIcon
+                className={configOpen ? "size-3.5 rotate-180 transition-transform" : "size-3.5 transition-transform"}
+              />
+              {configOpen ? "收起配置" : "展开配置"}
+            </Button>
+          </div>
         }
       >
+        {!configOpen ? (
+          <div className="grid gap-x-6 gap-y-2 rounded-md border border-border/60 bg-foreground/[0.02] px-4 py-3 text-[12px] text-muted-foreground sm:grid-cols-2 lg:grid-cols-3">
+            <div className="flex items-center justify-between gap-3">
+              <span>后台同步</span>
+              <span className={cfg?.enabled ? "text-[var(--signal-ok)]" : "text-foreground/80"}>
+                {cfg?.enabled ? "已开启" : "已关闭"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span>近期高危快通道</span>
+              <span className={cfg?.fast_lane_enabled ? "text-[var(--signal-ok)]" : "text-foreground/80"}>
+                {cfg?.fast_lane_enabled
+                  ? `已开启 · 每 ${cfg.fast_lane_interval_minutes ?? 30} 分钟`
+                  : "已关闭"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span>PoC 聚合</span>
+              <span className={cfg?.poc_enabled ? "text-[var(--signal-ok)]" : "text-foreground/80"}>
+                {cfg?.poc_enabled ? "已开启" : "已关闭"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span>NVD API Key</span>
+              <span className={cfg?.nvd_key_set ? "text-foreground/80" : "text-[var(--signal-warn)]"}>
+                {cfg?.nvd_key_set ? `已配置 ${cfg.nvd_api_key}` : "未配置"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span>GitHub Token</span>
+              <span className={cfg?.github_token_set ? "text-foreground/80" : "text-[var(--signal-warn)]"}>
+                {cfg?.github_token_set ? `已配置 ${cfg.github_token}` : "未配置"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span>出网代理</span>
+              <span className="max-w-[60%] truncate font-mono text-foreground/80" title={cfg?.effective_proxy || "直连"}>
+                {cfg?.effective_proxy || "直连"}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <>
         <FieldRow
           label="后台同步总开关"
           htmlFor="vulnintel-enabled"
@@ -683,12 +780,14 @@ export default function VulnIntelPage() {
           </div>
         </FieldRow>
 
-        <div className="flex justify-end py-4">
-          <Button size="sm" disabled={saving || !cfg} onClick={() => void save()}>
-            {saving && <Loader2Icon className="size-3.5 animate-spin" />}
-            保存配置
-          </Button>
-        </div>
+            <div className="flex justify-end py-4">
+              <Button size="sm" disabled={saving || !cfg} onClick={() => void save()}>
+                {saving && <Loader2Icon className="size-3.5 animate-spin" />}
+                保存配置
+              </Button>
+            </div>
+          </>
+        )}
       </Deck>
 
       <Deck

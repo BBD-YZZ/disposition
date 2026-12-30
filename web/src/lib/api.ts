@@ -1645,10 +1645,13 @@ export const api = {
 
   // ---- 漏洞情报（NVD / CISA KEV / GitHub PoC 只读事实层）----
   vulnIntelStatus: () => get<VulnIntelStatus>("/vulnintel/status"),
-  vulnIntelAssetMatches: (limit = 50) =>
-    get<{ matches: VulnIntelAssetMatch[] }>(`/vulnintel/asset-matches?limit=${limit}`).then((r) =>
-      arr(r.matches),
-    ),
+  vulnIntelAssetMatches: (limit = 10, offset = 0) =>
+    get<{ matches: VulnIntelAssetMatch[]; total?: number }>(
+      `/vulnintel/asset-matches?limit=${limit}&offset=${offset}`,
+    ).then((r) => {
+      const matches = arr(r.matches);
+      return { matches, total: typeof r.total === "number" ? r.total : matches.length };
+    }),
   saveVulnIntelConfig: (input: VulnIntelConfigInput) =>
     put<{ ok: boolean }>("/vulnintel/config", input),
   syncVulnIntelNow: () => post<{ accepted: boolean }>("/vulnintel/sync", {}),
