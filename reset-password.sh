@@ -2,9 +2,11 @@
 # =============================================================================
 # Disposition 管理员密码重置脚本
 #
-# 登录用户名固定为 Disposition；密码以 bcrypt 哈希存放在数据库 settings 表的
-# auth.password_hash 键。本脚本连上数据库后，用 pgcrypto 在库内生成 bcrypt 哈希
-# 并写回该键——与后端登录校验（golang.org/x/crypto/bcrypt）完全兼容。
+# 登录校验以 users 表为准（多个账号时重置首个 role=admin 的管理员账号），
+# 同时同步更新旧版 settings 表的 auth.password_hash 键以保持兼容。
+# 本脚本连上数据库后，用 pgcrypto 在库内生成 bcrypt 哈希并写回
+# users.password_hash（若尚无管理员则按 settings.auth.username 创建）与 settings——
+# 与后端登录校验（golang.org/x/crypto/bcrypt）完全兼容。
 #
 # 两种部署：
 #   local （默认）—— 宿主机直接用 psql 连数据库。连接信息按以下优先级获取：
@@ -40,7 +42,13 @@ ASSUME_YES=0
 die() { echo "错误：$*" >&2; exit 1; }
 info() { echo "· $*" >&2; }
 
-usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+# dotenv_value 只读取 .env 中指定键的值，不 source 整个文件，避免值里的特殊字符被执行或导致解析失败。
+dotenv_value() {
+  [[ -f .env ]] || return 0
+  awk -F= -v key="$1" '$1 == key { sub(/^[^=]*=/, ""); gsub(/^"|"$/, ""); print; found=1; exit } END { if (!found) print "" }' .env
+}
+
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
 # ---- 参数解析 -------------------------------------------------------------
 while [[ $# -gt 0 ]]; do
@@ -140,9 +148,20 @@ SQL=$(cat <<SQL
 \\set ON_ERROR_STOP on
 \\getenv newpw DISPOSITION_RESET_NEWPASS
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+BEGIN;
 INSERT INTO settings(key, value)
 VALUES ('$PASS_KEY', crypt(:'newpw', gen_salt('bf', $BCRYPT_COST)))
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
+UPDATE users
+SET password_hash = crypt(:'newpw', gen_salt('bf', $BCRYPT_COST)),
+    updated_at = now()
+WHERE id = (SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1);
+INSERT INTO users(username, password_hash, role)
+SELECT COALESCE(NULLIF((SELECT value FROM settings WHERE key = 'auth.username'), ''), 'disposition'),
+       crypt(:'newpw', gen_salt('bf', $BCRYPT_COST)),
+       'admin'
+WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin');
+COMMIT;
 SQL
 )
 
@@ -201,14 +220,16 @@ else
   fi
 
   # 容器内的 psql 凭据：优先命令行，其次 .env 的 POSTGRES_*，再退回 compose 默认(disposition)
-  if [[ -f .env ]]; then
-    # shellcheck disable=SC1091
-    set -a; . ./.env; set +a
+  DUSER="${USER:-$(dotenv_value POSTGRES_USER)}"
+  DUSER="${DUSER:-disposition}"
+  DNAME="${DBNAME:-$(dotenv_value POSTGRES_DB)}"
+  DNAME="${DNAME:-disposition}"
+  if [[ -n "$DBPASS" ]]; then
+    export PGPASSWORD="$DBPASS"
+  elif [[ -z "${PGPASSWORD:-}" ]]; then
+    env_pass="$(dotenv_value POSTGRES_PASSWORD)"
+    [[ -n "$env_pass" ]] && export PGPASSWORD="$env_pass"
   fi
-  DUSER="${USER:-${POSTGRES_USER:-disposition}}"
-  DNAME="${DBNAME:-${POSTGRES_DB:-disposition}}"
-  [[ -n "$DBPASS" ]] && export PGPASSWORD="$DBPASS"
-  [[ -z "${PGPASSWORD:-}" && -n "${POSTGRES_PASSWORD:-}" ]] && export PGPASSWORD="$POSTGRES_PASSWORD"
 
   info "目标：容器 $CONTAINER 内 psql -U $DUSER -d $DNAME（exec=$EXEC_KIND）"
   if [[ "$ASSUME_YES" -ne 1 ]]; then
@@ -232,4 +253,4 @@ else
 fi
 
 unset DISPOSITION_RESET_NEWPASS
-echo "✓ 已重置 disposition 管理员密码。请用用户名 disposition + 新密码登录（无需重启服务）。"
+echo "✓ 已重置管理员账号密码（users 表中首个 admin 账号，旧版 settings 同步更新）。请用该管理员用户名 + 新密码登录（无需重启服务）。"

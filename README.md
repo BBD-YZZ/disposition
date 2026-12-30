@@ -83,6 +83,7 @@ Disposition 面向**已获授权的渗透测试与红队演练**：用 LLM Agent
 ```bash
 ./install.sh
 # 选择「全部 Docker 安装」，脚本会生成 .env（随机数据库密码）并拉取镜像启动
+# Windows 请在 Git Bash 或 WSL 中执行 .sh 脚本；无法直接执行时用 bash install.sh
 ```
 
 首次启动后打开 `http://localhost:8787`，进入 `/setup` 设置管理员密码。通过 Docker 端口映射、反向代理或非回环地址访问时，`/setup` 需填写初始化令牌：在项目目录执行 `cat data/setup.token` 获取。LLM API Key 可留空，登录后在「模型配置」配置。

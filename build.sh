@@ -185,6 +185,8 @@ package_binary() {
     chmod +x "$package_root/start.sh"
   fi
   cp -R skills "$package_root/"
+  # 本地设计参考仓库（体积大、非运行时技能）不打进发布包。
+  rm -rf "$package_root/skills/taste-skill"
   cp config.example.json "$package_root/"
   if [ -f README.md ]; then cp README.md "$package_root/"; fi
   (cd "$DISPOSITION_PACKAGE_DIR" && zip -q -r -9 "$(basename "$archive")" "$(basename "$package_root")")

@@ -16,3 +16,5 @@ bench/.env
 bench/scheduler.py
 bench/entrypoint_v2.sh
 bench/seed_v2.sh
+# 本地设计参考仓库（体积大，不进入镜像构建上下文）
+skills/taste-skill

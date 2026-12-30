@@ -78,9 +78,11 @@ start_child() {
 
 stop_child_group() {
 	resolve_child_group
-	if [ "$child_group" -ne 0 ]; then
-		kill -TERM -"$child_group" 2>/dev/null || true
-	elif [ "$child" -ne 0 ]; then
+	# 优先按会话进程组终止；没有 setsid 的环境（如 macOS 默认）退化为直接终止子进程。
+	if [ "$child_group" -ne 0 ] && kill -TERM -"$child_group" 2>/dev/null; then
+		return 0
+	fi
+	if [ "$child" -ne 0 ]; then
 		kill -TERM "$child" 2>/dev/null || true
 	fi
 }

@@ -21,6 +21,7 @@
 
 - 重写根目录 README，新增 [部署指南](docs/部署指南.md)、[使用指南](docs/使用指南.md) 与 [文档索引](docs/README.md)。
 - 更新 Dockerfile、docker-compose、`.env.example`、`config.example.json`、CONTRIBUTING 等项目文档与部署配置说明。
+- 根目录脚本校验修复：`reset-password.sh` 同步重置 `users` 表管理员密码并安全读取 `.env`；`dev.sh` 固定前端 5173 端口；`install.sh` 默认写入 `DISPOSITION_TAG`；`start.sh` 在无 `setsid` 环境可正常终止子进程；`build.sh`/`.dockerignore` 排除本地设计参考目录；`.sh` 脚本补齐可执行位；部署指南新增根目录脚本速查。
 
 ## [0.3.20] - 2026-11-29
 
