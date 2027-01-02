@@ -47,7 +47,7 @@ RUN set -eux; \
     chmod 0755 /out/usr/local/bin/sqlmap
 
 # Keep wafw00f and its Python dependencies isolated from other runtime tools.
-FROM python:3.12-slim-bookworm AS wafw00f-runtime
+FROM python:3.15-slim-bookworm AS wafw00f-runtime
 ARG WAFW00F_VERSION=2.4.2
 ENV PATH="/opt/wafw00f/bin:${PATH}"
 RUN python3 -m venv /opt/wafw00f \
@@ -57,7 +57,7 @@ RUN python3 -m venv /opt/wafw00f \
     && mkdir -p /usr/share/doc/wafw00f \
     && python3 -c "import urllib.request; urllib.request.urlretrieve('https://raw.githubusercontent.com/EnableSecurity/wafw00f/v${WAFW00F_VERSION}/LICENSE', '/usr/share/doc/wafw00f/copyright')"
 
-FROM python:3.12-slim-bookworm
+FROM python:3.15-slim-bookworm
 ARG TARGETARCH
 # 常用工具：ripgrep / curl / vim，加一批 recon 常备件（按需增删）。
 # Node 从 NodeSource 装 20.x：bookworm 自带的 apt nodejs 是 18，Playwright 要求 >=20。
